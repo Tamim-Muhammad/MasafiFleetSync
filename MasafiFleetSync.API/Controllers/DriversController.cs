@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using MasafiFleetSync.API.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
@@ -15,6 +17,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class DriversController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -26,14 +29,26 @@ namespace MasafiFleetSync.API.Controllers
             _env = env;
         }
 
+        // Accepts a Drivers.Id, or falls back to a Users.Id matched to its driver record by email.
+        private async Task<Driver?> ResolveDriverAsync(int id)
+        {
+            var driver = await _context.Drivers.FindAsync(id);
+            if (driver != null) return driver;
+
+            var user = await _context.Users.FindAsync(id);
+            if (user == null || string.IsNullOrEmpty(user.Email)) return null;
+
+            return await _context.Drivers.FirstOrDefaultAsync(d => d.Email.ToLower() == user.Email.ToLower());
+        }
+
         // POST: api/drivers/register
+        [AllowAnonymous]
         [HttpPost("register")]
         public async Task<ActionResult<Driver>> RegisterDriver([FromForm] RegisterDriverRequest request)
         {
-            // Verify OTP from temporary store (allowing "123456" as universal test bypass)
+            // Verify OTP from temporary store (a real emailed code is required)
             string emailKey = request.Email?.ToLower() ?? string.Empty;
-            bool isValidOtp = request.Otp == "123456" ||
-                              (AuthController.OtpStorage.TryGetValue(emailKey, out var storedOtp) && storedOtp == request.Otp);
+            bool isValidOtp = AuthController.IsOtpValid(emailKey, request.Otp);
 
             if (!isValidOtp)
             {
@@ -165,6 +180,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // PUT: api/drivers/5/approve
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id}/approve")]
         public async Task<IActionResult> ApproveDriver(int id)
         {
@@ -193,6 +209,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // PUT: api/drivers/5/blockade (Ground Vehicle & Flag Compliance without locking login)
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id}/blockade")]
         public async Task<IActionResult> ToggleDriverBlockade(int id)
         {
@@ -261,6 +278,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/drivers/pending
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpGet("pending")]
         public async Task<ActionResult<IEnumerable<Driver>>> GetPendingDrivers()
         {
@@ -270,6 +288,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/drivers
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpGet]
         public async Task<ActionResult<IEnumerable<Driver>>> GetDrivers()
         {
@@ -277,11 +296,11 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/drivers/5
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpGet("{id}")]
         public async Task<ActionResult<Driver>> GetDriver(int id)
         {
-            // FIXED: Directly fetches from Drivers table using the Driver ID. No cross-table lookup.
-            var driver = await _context.Drivers.FindAsync(id);
+            var driver = await ResolveDriverAsync(id);
             if (driver == null)
             {
                 return NotFound(new { message = $"Driver with ID {id} not found." });
@@ -291,11 +310,11 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/drivers/5/documents
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpGet("{id}/documents")]
         public async Task<IActionResult> GetDriverDocuments(int id)
         {
-            // FIXED: Directly fetches from Drivers table using the Driver ID. No cross-table lookup.
-            var driver = await _context.Drivers.FindAsync(id);
+            var driver = await ResolveDriverAsync(id);
 
             if (driver == null)
                 return NotFound(new { message = $"Driver record with identifier {id} not found." });
@@ -366,11 +385,11 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // PUT: api/drivers/5/documents/upload
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpPut("{id}/documents/upload")]
         public async Task<IActionResult> UploadDriverDocument(int id, IFormFile file, [FromForm] string category, [FromForm] DateTime? expiryDate)
         {
-            // FIXED: Directly fetches from Drivers table using the Driver ID. No cross-table lookup.
-            var driver = await _context.Drivers.FindAsync(id);
+            var driver = await ResolveDriverAsync(id);
             if (driver == null) return NotFound(new { message = "Driver not found." });
 
             if (file == null || file.Length == 0)
@@ -496,11 +515,11 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/drivers/5/download/license
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpGet("{id}/download/{category}")]
         public async Task<IActionResult> DownloadDriverDocument(int id, string category)
         {
-            // FIXED: Directly fetches from Drivers table using the Driver ID. No cross-table lookup.
-            var driver = await _context.Drivers.FindAsync(id);
+            var driver = await ResolveDriverAsync(id);
             if (driver == null) return NotFound(new { message = "Driver not found." });
 
             string? fileName = category.ToLower() switch
@@ -526,6 +545,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // POST: api/drivers
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPost]
         public async Task<ActionResult<Driver>> CreateDriver(Driver driver)
         {
@@ -535,6 +555,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // PUT: api/drivers/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateDriver(int id, Driver driver)
         {
@@ -550,6 +571,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // DELETE: api/drivers/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteDriver(int id)
         {
@@ -589,6 +611,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/drivers/trigger-compliance-check
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpGet("trigger-compliance-check")]
         public async Task<IActionResult> TriggerComplianceCheck()
         {
