@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using MasafiFleetSync.API.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
 using MasafiFleetSync.API.Models;
@@ -11,6 +13,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize(Roles = AppRoles.Admin)]
     public class FinancialsController : ControllerBase
     {
         private readonly AppDbContext _context;

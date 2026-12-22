@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using MasafiFleetSync.API.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
 using MasafiFleetSync.API.Models;
@@ -10,6 +12,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class EmergencyIncidentsController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -20,6 +23,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // --- 1. GET: Admin Endpoint to fetch all live SOS Incidents ---
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpGet]
         public async Task<IActionResult> GetAllIncidents()
         {
@@ -59,6 +63,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // --- 3. PUT: Admin Endpoint to update incident status ---
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{incidentNumber}/status")]
         public async Task<IActionResult> UpdateIncidentStatus(string incidentNumber, [FromBody] string newStatus)
         {

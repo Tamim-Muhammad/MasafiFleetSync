@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using MasafiFleetSync.API.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
 using MasafiFleetSync.API.Models;
@@ -13,6 +14,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class RentalAgreementsController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -41,6 +43,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 1. GET: api/RentalAgreements
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpGet]
         public async Task<ActionResult<IEnumerable<RentalAgreement>>> GetRentalAgreements()
         {
@@ -118,6 +121,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 4. PUT: api/RentalAgreements/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> PutRentalAgreement(int id, [FromBody] RentalAgreementUpdateDto updateDto)
         {
@@ -165,6 +169,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 5. PUT: api/RentalAgreements/5/return
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id:int}/return")]
         public async Task<IActionResult> ReturnRentalAsset(int id)
         {
@@ -189,6 +194,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 6. DELETE: api/RentalAgreements/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> DeleteRentalAgreement(int id)
         {

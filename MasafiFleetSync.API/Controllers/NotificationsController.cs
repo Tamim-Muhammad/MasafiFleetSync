@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using MasafiFleetSync.API.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
 using MasafiFleetSync.API.Models;
@@ -11,6 +13,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class NotificationsController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -81,6 +84,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // POST: api/Notifications/trigger-compliance-check
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPost("trigger-compliance-check")]
         public async Task<IActionResult> TriggerComplianceNotifications()
         {

@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using MasafiFleetSync.API.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
@@ -10,6 +12,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class VehiclesController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -39,6 +42,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 3. POST: api/Vehicles
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPost]
         public async Task<ActionResult<Vehicle>> PostVehicle(Vehicle vehicle)
         {
@@ -55,6 +59,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 4. PUT: api/Vehicles/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id}")]
         public async Task<IActionResult> PutVehicle(int id, Vehicle vehicle)
         {
@@ -78,6 +83,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 5. PUT: api/Vehicles/5/blockade (Enforce or Lift Regulatory Blockade)
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id}/blockade")]
         public async Task<IActionResult> ToggleBlockade(int id)
         {
@@ -108,6 +114,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 6. DELETE: api/Vehicles/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteVehicle(int id)
         {
