@@ -1,4 +1,7 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using MasafiFleetSync.API.Services;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
 using MasafiFleetSync.API.Models;
@@ -11,6 +14,7 @@ namespace MasafiFleetSync.API.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class UsersController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -20,28 +24,45 @@ namespace MasafiFleetSync.API.Controllers
             _context = context;
         }
 
+        // Admins may act on any user; everyone else only on their own account (JWT NameIdentifier).
+        private bool CanAccessUser(int id) =>
+            AppRoles.IsAdmin(User.FindFirstValue(ClaimTypes.Role)) ||
+            User.FindFirstValue(ClaimTypes.NameIdentifier) == id.ToString();
+
         // 1. GET: api/Users
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<User>>> GetUsers()
+        public async Task<IActionResult> GetUsers()
         {
-            return await _context.Users.ToListAsync();
+            // Projection deliberately omits PasswordHash.
+            var users = await _context.Users
+                .Select(u => new { u.Id, u.FullName, u.Email, u.PhoneNumber, u.Role, u.AccountStatus, u.FailedLoginAttempts, u.LockoutEnd, u.CreatedAt })
+                .ToListAsync();
+            return Ok(users);
         }
+
+        private static object SafeUser(User u) => new
+        {
+            u.Id, u.FullName, u.Email, u.PhoneNumber, u.Role, u.AccountStatus, u.FailedLoginAttempts, u.LockoutEnd, u.CreatedAt
+        };
 
         // 2. GET: api/Users/5
         [HttpGet("{id}")]
-        public async Task<ActionResult<User>> GetUser(int id)
+        public async Task<IActionResult> GetUser(int id)
         {
+            if (!CanAccessUser(id)) return Forbid();
             var user = await _context.Users.FindAsync(id);
             if (user == null)
             {
                 return NotFound(new { message = $"User with ID {id} not found." });
             }
-            return user;
+            return Ok(SafeUser(user));
         }
 
         // 3. POST: api/Users
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPost]
-        public async Task<ActionResult<User>> PostUser(User user)
+        public async Task<IActionResult> PostUser(User user)
         {
             bool emailExists = await _context.Users.AnyAsync(u => u.Email == user.Email.ToLower());
             if (emailExists)
@@ -70,6 +91,14 @@ namespace MasafiFleetSync.API.Controllers
                 ? "9" + ticks.Substring(ticks.Length - 9)
                 : user.PhoneNumber;
 
+            bool phoneExists = await _context.Users
+                .AnyAsync(u => u.PhoneNumber == user.PhoneNumber);
+
+            if (phoneExists)
+            {
+                return Conflict(new { message = $"Phone number '{user.PhoneNumber}' is already registered." });
+            }
+
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
 
@@ -95,32 +124,33 @@ namespace MasafiFleetSync.API.Controllers
                 }
             }
 
-            return CreatedAtAction(nameof(GetUser), new { id = user.Id }, user);
+            return CreatedAtAction(nameof(GetUser), new { id = user.Id }, SafeUser(user));
         }
 
         // 4. PUT: api/Users/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id}")]
-        public async Task<IActionResult> PutUser(int id, User user)
+        public async Task<IActionResult> PutUser(int id, [FromBody] UserUpdateRequest request)
         {
-            if (id != user.Id)
+            if (request.Id != 0 && id != request.Id)
             {
                 return BadRequest(new { message = "ID mismatch between route parameter and request body data." });
             }
 
-            _context.Entry(user).State = EntityState.Modified;
+            var existing = await _context.Users.FindAsync(id);
+            if (existing == null)
+            {
+                return NotFound(new { message = $"User with ID {id} no longer exists." });
+            }
 
-            try
-            {
-                await _context.SaveChangesAsync();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                if (!await _context.Users.AnyAsync(u => u.Id == id))
-                {
-                    return NotFound(new { message = $"User with ID {id} no longer exists." });
-                }
-                throw;
-            }
+            // PasswordHash (and lockout/audit fields) are never taken from the client.
+            if (!string.IsNullOrWhiteSpace(request.FullName)) existing.FullName = request.FullName;
+            if (!string.IsNullOrWhiteSpace(request.Email)) existing.Email = request.Email.ToLower();
+            if (!string.IsNullOrWhiteSpace(request.PhoneNumber)) existing.PhoneNumber = request.PhoneNumber;
+            if (!string.IsNullOrWhiteSpace(request.Role)) existing.Role = request.Role;
+            if (!string.IsNullOrWhiteSpace(request.AccountStatus)) existing.AccountStatus = request.AccountStatus;
+
+            await _context.SaveChangesAsync();
 
             return Ok(new { message = "User profile configuration updated successfully." });
         }
@@ -129,6 +159,7 @@ namespace MasafiFleetSync.API.Controllers
         [HttpPut("{id}/profile")]
         public async Task<IActionResult> UpdateProfile(int id, [FromBody] UpdateProfileRequest request)
         {
+            if (!CanAccessUser(id)) return Forbid();
             var user = await _context.Users.FindAsync(id);
             if (user == null)
             {
@@ -175,23 +206,29 @@ namespace MasafiFleetSync.API.Controllers
         [HttpPut("{id}/password")]
         public async Task<IActionResult> UpdatePassword(int id, [FromBody] UpdatePasswordRequest request)
         {
+            if (!CanAccessUser(id)) return Forbid();
             var user = await _context.Users.FindAsync(id);
             if (user == null)
             {
                 return NotFound(new { message = $"User with ID {id} not found." });
             }
 
-            // Allow bypass if called via recovery (empty current password) or check hash
-            if (!string.IsNullOrEmpty(request.CurrentPassword))
+            // The current password is always required (recovery goes through api/Auth/forgot-password + reset-password).
+            if (string.IsNullOrWhiteSpace(request.CurrentPassword))
             {
-                if (!string.IsNullOrEmpty(user.PasswordHash))
-                {
-                    bool isValid = BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash);
-                    if (!isValid)
-                    {
-                        return BadRequest(new { message = "The current password provided is incorrect." });
-                    }
-                }
+                return BadRequest(new { message = "Current password is required." });
+            }
+            if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
+            {
+                return BadRequest(new { message = "New password must be at least 8 characters." });
+            }
+
+            bool currentValid;
+            try { currentValid = BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash); }
+            catch { currentValid = false; }
+            if (!currentValid)
+            {
+                return BadRequest(new { message = "The current password provided is incorrect." });
             }
 
             user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
@@ -201,6 +238,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // 7. DELETE: api/Users/5
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteUser(int id)
         {
@@ -221,6 +259,16 @@ namespace MasafiFleetSync.API.Controllers
     {
         public string CurrentPassword { get; set; } = string.Empty;
         public string NewPassword { get; set; } = string.Empty;
+    }
+
+    public class UserUpdateRequest
+    {
+        public int Id { get; set; }
+        public string? FullName { get; set; }
+        public string? Email { get; set; }
+        public string? PhoneNumber { get; set; }
+        public string? Role { get; set; }
+        public string? AccountStatus { get; set; }
     }
 
     public class UpdateProfileRequest
