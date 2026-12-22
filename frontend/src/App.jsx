@@ -1,5 +1,6 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import ProtectedRoute from './components/layout/ProtectedRoute';
 import PendingApproval from './pages/PendingApproval';
 
 // Layout & Components
@@ -80,7 +81,7 @@ function App() {
           <Route path="/signup" element={<CustomerSignup />} />
 
           {/* Customer Dashboard Routes */}
-          <Route path="/customer/dashboard" element={<CustomerDashboardLayout />}>
+          <Route path="/customer/dashboard" element={<ProtectedRoute allow="customer"><CustomerDashboardLayout /></ProtectedRoute>}>
             <Route index element={<CustomerDashboardHome />} />
             <Route path="order" element={<CustomerOrderWater />} />
             <Route path="track" element={<CustomerDeliveryTrackerScreen />} />
@@ -97,7 +98,7 @@ function App() {
           </Route>
 
           {/* Driver Dashboard Routes */}
-          <Route path="/driver" element={<DriverDashboardLayout />}>
+          <Route path="/driver" element={<ProtectedRoute allow="driver"><DriverDashboardLayout /></ProtectedRoute>}>
             <Route path="dashboard" element={<DriverDashboardHome />} />
             <Route path="assignments" element={<DriverAssignmentDetails />} />
             <Route path="compliance" element={<DriverComplianceDetails />} />
@@ -111,7 +112,7 @@ function App() {
           </Route>
 
           {/* Admin Dashboard Routes */}
-          <Route path="/admin" element={<AdminDashboardLayout />}>
+          <Route path="/admin" element={<ProtectedRoute allow="admin"><AdminDashboardLayout /></ProtectedRoute>}>
             <Route path="dashboard" element={<AdminDashboardHome />} />
             <Route path="dispatch" element={<AdminDispatchCenter />} />
             <Route path="compliance" element={<AdminComplianceApproval />} />
@@ -125,7 +126,10 @@ function App() {
           </Route>
 
           {/* Other Modules */}
-          <Route path="/forgot-password" element={<div className="p-10">Password Recovery</div>} />
+          <Route path="/forgot-password" element={<Navigate to="/login" replace />} />
+
+          {/* Unknown URLs */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
     </Router>

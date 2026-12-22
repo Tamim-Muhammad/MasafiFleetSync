@@ -216,7 +216,7 @@ const DriverRegistration = () => {
           data.append(key, formData[key]);
         }
       });
-      data.set('otp', formData.otp || "123456");
+      data.set('otp', formData.otp || "");
 
       if (files.profile) data.append('ProfileImage', files.profile);
       if (files.photos) data.append('PhotosDocument', files.photos);
@@ -265,7 +265,7 @@ const DriverRegistration = () => {
   const labelStyle = "text-xs font-bold text-gray-500 uppercase block mb-1 mt-4";
 
   return (
-    <div className="min-h-screen flex bg-white font-sans relative">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-white overflow-x-hidden font-sans relative">
       
       {/* PROFESSIONAL SYSTEM ALERT TOAST */}
       {systemAlert.show && (
@@ -289,7 +289,7 @@ const DriverRegistration = () => {
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white p-8 rounded-lg max-w-lg w-full max-h-[80vh] overflow-y-auto shadow-2xl">
+          <div className="bg-white p-5 sm:p-8 rounded-lg max-w-lg w-full max-h-[80vh] overflow-y-auto shadow-2xl">
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-xl font-bold text-gray-900">Terms of Service</h3>
               <button onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600 cursor-pointer"><X /></button>
@@ -305,14 +305,14 @@ const DriverRegistration = () => {
       )}
 
       {/* Left Hero Panel */}
-      <div className="w-1/2 p-16 text-white flex flex-col justify-between relative" style={{ backgroundImage: `linear-gradient(rgba(45, 69, 82, 0.85), rgba(45, 69, 82, 0.85)), url(${driverHeroBg})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
+      <div className="hidden lg:flex w-1/2 p-16 text-white flex-col justify-between relative" style={{ backgroundImage: `linear-gradient(rgba(45, 69, 82, 0.85), rgba(45, 69, 82, 0.85)), url(${driverHeroBg})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
         <div>
-          <h1 className="text-4xl font-extrabold mb-3 leading-tight">SYNCHRONIZED FLEET & LOGISTICS MANAGEMENT</h1>
-          <p className="text-lg font-medium opacity-90 mb-20">A unified onboarding pipeline for field drivers and asset registration.</p>
-          <div className="relative ml-4 space-y-16">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold mb-3 leading-tight">SYNCHRONIZED FLEET & LOGISTICS MANAGEMENT</h1>
+          <p className="text-base lg:text-lg font-medium opacity-90 mb-6 lg:mb-20">A unified onboarding pipeline for field drivers and asset registration.</p>
+          <div className="relative lg:ml-4 space-y-8 lg:space-y-16">
             {steps.map((s, index) => (
-              <div key={s.id} className="flex items-center gap-8 relative">
-                {index < steps.length - 1 && <div className="absolute left-[19px] top-10 h-16 w-0.5 bg-white/40" />}
+              <div key={s.id} className="flex items-center gap-4 lg:gap-8 relative">
+                {index < steps.length - 1 && <div className="absolute left-[19px] top-10 h-8 lg:h-16 w-0.5 bg-white/40" />}
                 <div className={`w-10 h-10 rounded-full border-[6px] flex items-center justify-center shrink-0 z-10 transition-colors ${step >= s.id ? 'bg-white border-[#007bff]' : 'bg-transparent border-white'}`}>
                   {step === s.id && <div className="w-2.5 h-2.5 bg-[#007bff] rounded-full" />}
                 </div>
@@ -324,9 +324,9 @@ const DriverRegistration = () => {
       </div>
 
       {/* Right Form Panel */}
-      <div className="w-1/2 p-16 flex items-center justify-center bg-gray-50 overflow-y-auto">
-        <div className="w-full max-w-md">
-          <h2 className="text-3xl font-bold text-gray-900 mb-1">Driver & Asset Onboarding</h2>
+      <div className="w-full lg:w-1/2 p-4 sm:p-8 lg:p-16 flex items-center justify-center bg-gray-50 overflow-y-auto">
+        <div className="w-full max-w-md min-w-0">
+          <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">Driver & Asset Onboarding</h2>
           <p className="text-xs text-gray-500 mb-6">Complete all steps to enter the fleet queue.</p>
 
           <form className="space-y-2" onSubmit={(e) => e.preventDefault()}>
@@ -348,7 +348,7 @@ const DriverRegistration = () => {
 
                 <label className={labelStyle}>Email Address</label>
                 <div className="flex gap-2">
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <Mail className="absolute left-3 top-3.5 text-gray-400" size={18} />
                     <input name="email" type="email" value={formData.email} onChange={handleInputChange} className={inputStyle} placeholder="driver@masafi.com" />
                   </div>
@@ -359,7 +359,7 @@ const DriverRegistration = () => {
 
                 <label className={labelStyle}>Verification Code (OTP)</label>
                 <div className="flex gap-2">
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <Smartphone className="absolute left-3 top-3.5 text-gray-400" size={18} />
                     <input name="otp" maxLength="6" value={formData.otp} onChange={handleInputChange} className={inputStyle} placeholder="Enter 6-digit OTP" />
                   </div>
@@ -377,11 +377,11 @@ const DriverRegistration = () => {
 
                 <label className={labelStyle}>Phone & Emergency Contact</label>
                 <div className="flex gap-2">
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <Phone className="absolute left-3 top-3.5 text-gray-400" size={18} />
                     <input name="phone" value={formData.phone} onChange={handleInputChange} className={inputStyle} placeholder="Phone" />
                   </div>
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <AlertTriangle className="absolute left-3 top-3.5 text-gray-400" size={18} />
                     <input name="emergencyPhone" value={formData.emergencyPhone} onChange={handleInputChange} className={inputStyle} placeholder="Emergency #" />
                   </div>
@@ -507,7 +507,7 @@ const DriverRegistration = () => {
                     <ShieldCheck className="text-[#2D4552]" size={24} />
                   )}
                   
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0 break-words">
                     <p className="text-sm font-semibold text-gray-700">{files.mulkiya ? files.mulkiya.name : "Upload Vehicle Registration (Mulkiya)"}</p>
                     {activeScan === 'mulkiya' && <p className="text-xs text-[#2D4552] font-bold">Analyzing Credential Matrix: {scanProgress}%</p>}
                     {fileStatus.mulkiya === 'verified' && <span className="inline-block bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full mt-1">AI Verified ✓</span>}
@@ -546,7 +546,7 @@ const DriverRegistration = () => {
                     <FileText className="text-[#2D4552]" size={24} />
                   )}
                   
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0 break-words">
                     <p className="text-sm font-semibold text-gray-700">{files.insurance ? files.insurance.name : "Upload Insurance Document"}</p>
                     {activeScan === 'insurance' && <p className="text-xs text-[#2D4552] font-bold">Analyzing Credential Matrix: {scanProgress}%</p>}
                     {fileStatus.insurance === 'verified' && <span className="inline-block bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full mt-1">AI Verified ✓</span>}
@@ -581,7 +581,7 @@ const DriverRegistration = () => {
               </>
             )}
 
-            <div className="flex gap-4 pt-6">
+            <div className="flex gap-3 sm:gap-4 pt-6">
               <button 
                 type="button" 
                 disabled={step === 1 || isSubmitting} 
