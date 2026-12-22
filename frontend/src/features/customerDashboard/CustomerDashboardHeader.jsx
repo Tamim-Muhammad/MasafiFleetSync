@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { getToken } from '../../utils/authSession';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { Search, Bell, ChevronDown, User, Settings, Shield, Clock } from 'lucide-react';
 
 const CustomerDashboardHeader = ({ title }) => {
@@ -49,7 +50,7 @@ const CustomerDashboardHeader = ({ title }) => {
       try {
         const storedUser = JSON.parse(localStorage.getItem('user') || sessionStorage.getItem('user') || '{}');
         const customerId = storedUser.id || storedUser.userId || 1;
-        const token = localStorage.getItem('token');
+        const token = getToken();
 
         // 1. Fetch backend API notifications securely
         const response = await fetch(`http://localhost:5191/api/Notifications/${customerId}`, {
@@ -118,7 +119,7 @@ const CustomerDashboardHeader = ({ title }) => {
       try {
         const storedUser = JSON.parse(localStorage.getItem('user') || sessionStorage.getItem('user') || '{}');
         const customerId = storedUser.id || storedUser.userId || 1;
-        const token = localStorage.getItem('token');
+        const token = getToken();
         
         await fetch(`http://localhost:5191/api/Notifications/${customerId}/read`, {
           method: 'PUT',
@@ -167,65 +168,124 @@ const CustomerDashboardHeader = ({ title }) => {
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // UI only below this line: page-aware heading instead of a fixed "Dashboard"
+  // ---------------------------------------------------------------------------
+  const location = useLocation();
+  const DASHBOARD_ROOT = '/customer/dashboard';
+  const isDashboardHome = location.pathname.replace(/\/+$/, '') === DASHBOARD_ROOT;
+
+  // Friendly names for known routes; anything else is turned from "order-water" into "Order Water"
+  const PAGE_LABELS = {
+    order: 'Order Water',
+    rentals: 'Vehicle Rentals',
+    'my-orders': 'My Orders',
+    'my-leases': 'My Leases',
+    track: 'Track Delivery',
+    addresses: 'Saved Addresses',
+    profile: 'My Profile',
+    settings: 'Settings',
+    security: 'Security',
+  };
+  const lastSegment = location.pathname.replace(/\/+$/, '').split('/').pop() || '';
+  const pageLabel =
+    PAGE_LABELS[lastSegment] ||
+    lastSegment
+      .split('-')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+
+  const initials = (userName || 'U')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join('');
+
   return (
-    <header className="bg-white border-b border-gray-200 px-8 py-4 flex justify-between items-center relative z-40 font-sans">
-      <div>
-        <h2 className="text-2xl font-bold text-gray-800">{title}</h2>
-        <p className="text-xs text-gray-400 mt-0.5">Your logistics partner for seamless operations.</p>
+    <header className="bg-white border-b border-gray-200 pl-16 pr-4 sm:pr-8 lg:pl-8 min-h-[76px] flex justify-between items-center relative z-40 font-sans">
+      {/* Left: plain page name on the dashboard home (the page has its own welcome banner),
+          breadcrumb everywhere else */}
+      <div className="min-w-0">
+        {isDashboardHome ? (
+          <h2 className="text-base font-semibold text-gray-900">{title || 'Dashboard'}</h2>
+        ) : (
+          <nav aria-label="Breadcrumb">
+            <ol className="flex items-center gap-2 text-sm">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => navigate(DASHBOARD_ROOT)}
+                  className="text-gray-500 hover:text-[#0B2A4D] transition-colors cursor-pointer"
+                >
+                  {title || 'Dashboard'}
+                </button>
+              </li>
+              <li className="text-gray-300" aria-hidden="true">/</li>
+              <li className="font-semibold text-gray-900 truncate" aria-current="page">
+                {pageLabel}
+              </li>
+            </ol>
+          </nav>
+        )}
       </div>
 
-      <div className="flex items-center gap-6">
+      <div className="flex items-center gap-5">
         {/* Search Bar */}
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
-          <input 
-            type="text" 
-            placeholder="Search orders, leases, addresses..." 
+        <div className="relative hidden md:block">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={17} />
+          <input
+            type="text"
+            placeholder="Search orders, leases, addresses..."
+            aria-label="Search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={handleSearchSubmit}
-            className="pl-10 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#0B2A4D] w-64"
+            className="pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 transition focus:bg-white focus:outline-none focus:border-[#0B2A4D] focus:ring-2 focus:ring-[#0B2A4D]/20 w-72"
           />
         </div>
 
         {/* Notifications Popover Wrapper */}
         <div className="relative" ref={notifRef}>
-          <button 
+          <button
             onClick={handleOpenNotifications}
-            className="relative text-gray-600 hover:text-[#0B2A4D] cursor-pointer p-1"
+            aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            className="relative flex h-10 w-10 items-center justify-center rounded-xl text-gray-500 hover:bg-gray-100 hover:text-[#0B2A4D] transition cursor-pointer"
           >
             <Bell size={20} />
             {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full animate-pulse">
+              <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold ring-2 ring-white">
                 {unreadCount}
               </span>
             )}
           </button>
 
           {isNotifOpen && (
-            <div className="absolute right-0 mt-3 w-80 bg-white rounded-2xl shadow-xl border border-gray-100 py-3 z-50">
-              <div className="px-4 pb-2 border-b border-gray-100 flex items-center justify-between">
-                <span className="font-bold text-gray-800 text-sm">Notifications</span>
-                <span className="text-[10px] bg-blue-50 text-blue-600 font-bold px-2 py-0.5 rounded-full">
-                  {unreadCount === 0 ? 'All Read' : `${unreadCount} New`}
+            <div className="absolute right-0 mt-3 w-80 bg-white rounded-2xl shadow-xl border border-gray-200 z-50 overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+                <span className="font-semibold text-gray-900 text-sm">Notifications</span>
+                <span className="text-xs text-gray-500">
+                  {unreadCount === 0 ? 'All caught up' : `${unreadCount} new`}
                 </span>
               </div>
-              <div className="divide-y divide-gray-50 max-h-72 overflow-y-auto">
+              <div className="divide-y divide-gray-100 max-h-80 overflow-y-auto">
                 {notifications.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-gray-400 font-semibold">
-                    No new notifications right now.
+                  <div className="px-6 py-10 text-center">
+                    <Bell size={22} className="mx-auto text-gray-300" />
+                    <p className="mt-2 text-sm text-gray-500">No notifications yet</p>
                   </div>
                 ) : (
                   notifications.map((notif) => (
-                    <div 
-                      key={notif.id} 
+                    <div
+                      key={notif.id}
                       onClick={() => navigate('/customer/dashboard/track')}
-                      className="p-3 hover:bg-gray-50 transition cursor-pointer space-y-1"
+                      className="px-4 py-3 hover:bg-gray-50 transition cursor-pointer"
                     >
-                      <p className="text-xs font-bold text-gray-800">{notif.title}</p>
-                      <p className="text-[11px] text-gray-500 leading-relaxed">{notif.message}</p>
-                      <span className="text-[10px] text-gray-400 flex items-center gap-1 pt-0.5">
-                        <Clock size={10}/> {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <p className="text-sm font-medium text-gray-900">{notif.title}</p>
+                      <p className="mt-0.5 text-xs text-gray-500 leading-relaxed">{notif.message}</p>
+                      <span className="mt-1.5 text-[11px] text-gray-400 flex items-center gap-1">
+                        <Clock size={11} /> {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
                   ))
@@ -237,44 +297,45 @@ const CustomerDashboardHeader = ({ title }) => {
 
         {/* User Profile Dropdown */}
         <div className="relative" ref={dropdownRef}>
-          <button 
+          <button
             onClick={() => {
               setIsOpen(!isOpen);
               setIsNotifOpen(false);
             }}
-            className="flex items-center gap-3 cursor-pointer border-l pl-6 hover:opacity-80 transition text-left"
+            aria-expanded={isOpen}
+            className="flex items-center gap-3 cursor-pointer border-l border-gray-200 pl-5 text-left group"
           >
-            <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center border border-blue-200 text-blue-600">
-              <User size={20} />
+            <div className="w-10 h-10 rounded-full bg-[#0B2A4D] text-white flex items-center justify-center text-sm font-semibold">
+              {initials}
             </div>
-            <div>
-              <p className="text-sm font-bold text-gray-900 leading-tight">{userName}</p>
+            <div className="hidden sm:block">
+              <p className="text-sm font-semibold text-gray-900 leading-tight group-hover:text-[#0B2A4D] transition-colors">{userName}</p>
               <p className="text-xs text-gray-500">Customer</p>
             </div>
-            <ChevronDown size={16} className={`text-gray-500 transition-transform ml-1 ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown size={16} className={`text-gray-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
           </button>
 
-          {/* Minimalist Dropdown Menu */}
+          {/* Account menu */}
           {isOpen && (
-            <div className="absolute right-0 mt-4 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50">
-              <div className="px-4 py-2 text-xs text-gray-400 uppercase font-bold">Account</div>
-              <button 
+            <div className="absolute right-0 mt-3 w-52 bg-white rounded-xl shadow-xl border border-gray-200 py-1.5 z-50">
+              <div className="px-4 py-2 text-xs font-medium text-gray-400">Account</div>
+              <button
                 onClick={() => { setIsOpen(false); navigate('/customer/dashboard/profile'); }}
                 className="flex items-center gap-3 w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer"
               >
-                <User size={16}/> My Profile
+                <User size={16} className="text-gray-400" /> My Profile
               </button>
-              <button 
+              <button
                 onClick={() => { setIsOpen(false); navigate('/customer/dashboard/settings'); }}
                 className="flex items-center gap-3 w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer"
               >
-                <Settings size={16}/> Settings
+                <Settings size={16} className="text-gray-400" /> Settings
               </button>
-              <button 
+              <button
                 onClick={() => { setIsOpen(false); navigate('/customer/dashboard/security'); }}
                 className="flex items-center gap-3 w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer"
               >
-                <Shield size={16}/> Security
+                <Shield size={16} className="text-gray-400" /> Security
               </button>
             </div>
           )}

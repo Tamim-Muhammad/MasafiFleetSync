@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap, useMapEvents 
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { MapPin, Droplets, Truck, Search, AlertTriangle, HelpCircle, X, ChevronDown, ChevronUp, Clock, ArrowLeft, History, CheckCircle, Radio, Navigation, Bookmark, Check, Receipt, Banknote, Phone } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -239,7 +240,7 @@ const CustomerOrderWater = () => {
     if (!hasSelectedLocation || !deliveryAddress.trim()) return;
     if (!customerPhone.trim()) return;
     if (isOutOfBounds) {
-      alert("Cannot dispatch: Selected location is outside our operational service zone.");
+      notify("Cannot dispatch: Selected location is outside our operational service zone.");
       return;
     }
 
@@ -257,7 +258,7 @@ const CustomerOrderWater = () => {
                     storedUser.token;
       
       if (!token) {
-        alert("Authentication error: No session token found. Please click 'Logout' on the sidebar and log back in so the system can generate a fresh token.");
+        notify("Authentication error: No session token found. Please click 'Logout' on the sidebar and log back in so the system can generate a fresh token.");
         setIsSubmitting(false);
         return;
       }
@@ -285,7 +286,7 @@ const CustomerOrderWater = () => {
 
       if (!response.ok) {
         if (response.status === 401) {
-            alert("Your session has expired. Please log out and log back in.");
+            notify("Your session has expired. Please log out and log back in.");
             setIsSubmitting(false);
             return;
         }

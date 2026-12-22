@@ -13,6 +13,7 @@ import {
   User,
   Navigation
 } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const CustomerSavedAddresses = () => {
   const [addresses, setAddresses] = useState([]);
@@ -86,7 +87,7 @@ const CustomerSavedAddresses = () => {
   const handleSaveAddress = (e) => {
     e.preventDefault();
     if (!formData.title || !formData.addressLine || !formData.phone) {
-      alert("Please fill in all mandatory address fields.");
+      notify("Please fill in all mandatory address fields.");
       return;
     }
 

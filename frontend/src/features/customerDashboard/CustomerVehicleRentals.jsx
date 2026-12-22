@@ -20,8 +20,8 @@ import {
 
 import tanker1000gImg from '../../assets/images/Water-Tanker-1000g.png';
 import tanker5000gImg from '../../assets/images/water-tanker-5000g.png';
-import flatbedImg from '../../assets/images/heavy-flatbed-truck.png';
-import towingImg from '../../assets/images/Towing-Truck.png';
+import flatbedImg from '../../assets/images/heavy-flatbed-truck.webp';
+import towingImg from '../../assets/images/Towing-Truck.webp';
 
 const CustomerVehicleRentals = () => {
   const availableVehicles = [

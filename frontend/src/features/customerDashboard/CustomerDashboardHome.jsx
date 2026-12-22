@@ -117,12 +117,12 @@ const CustomerDashboardHome = () => {
     <div className="w-full space-y-8 font-sans pb-12">
       
       {/* Clean Hero Banner (Buttons Removed) */}
-      <div className="relative bg-[#0B2A4D] rounded-3xl p-10 text-white flex items-center justify-between shadow-xl overflow-hidden min-h-[200px]">
+      <div className="relative bg-[#0B2A4D] rounded-3xl p-5 sm:p-10 text-white flex items-center justify-between shadow-xl overflow-hidden min-h-[200px]">
         <div className="max-w-lg relative z-10 space-y-2">
-          <h1 className="text-4xl font-black tracking-tight">Welcome back, {customerName}!</h1>
+          <h1 className="text-2xl sm:text-4xl font-black tracking-tight">Welcome back, {customerName}!</h1>
           <p className="text-blue-200 text-sm font-medium">Monitor live water tanker deliveries, track vehicle rentals, and review dispatch notifications below.</p>
         </div>
-        <div className="absolute right-0 top-0 bottom-0 w-2/5 flex items-center justify-end">
+        <div className="absolute right-0 top-0 bottom-0 w-2/5 hidden md:flex items-center justify-end">
           <img src={customerHero} alt="Fleet" className="h-full w-full object-contain object-right-bottom translate-x-4" />
         </div>
       </div>

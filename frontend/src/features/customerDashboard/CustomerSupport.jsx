@@ -15,6 +15,7 @@ import {
   Search,
   AlertCircle
 } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const CustomerSupport = () => {
   const [openFaq, setOpenFaq] = useState(null);
@@ -65,7 +66,7 @@ const CustomerSupport = () => {
   const handleTicketSubmit = (e) => {
     e.preventDefault();
     if (!ticketForm.subject || !ticketForm.message) {
-      alert("Please fill out all required fields before submitting your ticket.");
+      notify("Please fill out all required fields before submitting your ticket.");
       return;
     }
 

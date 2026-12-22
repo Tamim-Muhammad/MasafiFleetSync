@@ -36,23 +36,14 @@ const CustomerSecurity = () => {
       const storedUser = JSON.parse(localStorage.getItem('user') || sessionStorage.getItem('user') || '{}');
       let userId = storedUser.id || storedUser.UserId || storedUser.userId || localStorage.getItem('userId') || sessionStorage.getItem('userId');
 
-      // 2. Fallback: If ID is missing, query the backend users list to find the matching account by email or default to ID 1
+      // 2. No guessing: if the signed-in user cannot be identified, stop and ask them to sign in again
       if (!userId) {
-        try {
-          const userEmail = storedUser.email || storedUser.Email;
-          const res = await axios.get('http://localhost:5191/api/Users');
-          if (res.data && Array.isArray(res.data)) {
-            const match = userEmail 
-              ? res.data.find(u => u.email?.toLowerCase() === userEmail.toLowerCase())
-              : res.data[0]; // Default to first user if no email found
-            if (match) userId = match.id;
-          }
-        } catch (err) {
-          console.warn("Could not fetch users list fallback, defaulting to ID 1");
-        }
+        setErrorMessage('Could not identify your account. Please sign in again and retry.');
+        setIsLoading(false);
+        return;
       }
 
-      const finalUserId = userId ? Number(userId) : 1;
+      const finalUserId = Number(userId);
 
       // Securely update password hash via backend C# API
       await axios.post('http://localhost:5191/api/Auth/change-password', {
