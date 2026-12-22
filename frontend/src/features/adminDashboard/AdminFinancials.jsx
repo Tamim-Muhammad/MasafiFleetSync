@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import { DollarSign, ShieldCheck, Download, Wallet, ArrowUpRight, Search, Phone, Calendar, X, TrendingUp, Percent, Clock } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const AdminFinancials = () => {
   const { darkMode } = useOutletContext();
@@ -47,7 +48,7 @@ const AdminFinancials = () => {
       }));
     } catch (error) {
       console.error("Failed to settle ledger:", error);
-      alert("Failed to settle transaction. Check backend connection.");
+      notify("Failed to settle transaction. Check backend connection.");
     }
   };
 

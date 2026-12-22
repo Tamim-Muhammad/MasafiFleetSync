@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Bell, Send, Megaphone, CheckCircle2, Trash2, Radio, LifeBuoy, MessageSquare, Clock, CheckCheck, User, Filter } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const AdminAnnouncements = () => {
   const { darkMode } = useOutletContext();
@@ -89,7 +90,7 @@ const AdminAnnouncements = () => {
 
     setTitle('');
     setMessage('');
-    alert('System announcement successfully pushed and synced to target portals.');
+    notify('System announcement successfully pushed and synced to target portals.');
   };
 
   const handleDeleteBroadcast = (id) => {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { Truck, ShieldCheck, X, FileText, Eye, Search, Plus, UploadCloud, CheckCircle, Trash2 } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const AdminFleetManagement = () => {
   const { darkMode } = useOutletContext();
@@ -117,7 +118,7 @@ const AdminFleetManagement = () => {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
 
-      alert('New fleet asset successfully registered to database inventory!');
+      notify('New fleet asset successfully registered to database inventory!');
       setIsAddAssetModalOpen(false);
       setNewAssetForm({
         vehicleNumber: '', model: '', type: 'Water Tanker', capacity: '',
@@ -130,7 +131,7 @@ const AdminFleetManagement = () => {
       fetchFleetData();
     } catch (error) {
       console.error("Error creating asset:", error);
-      alert("Failed to register new asset on the server.");
+      notify("Failed to register new asset on the server.");
     } finally {
       setIsSubmitting(false);
     }
@@ -143,12 +144,12 @@ const AdminFleetManagement = () => {
 
     try {
       await axios.delete(`http://localhost:5191/api/vehicles/${vehicleId}`);
-      alert("Fleet asset successfully decommissioned.");
+      notify("Fleet asset successfully decommissioned.");
       setSelectedVehicleDetails(null);
       fetchFleetData();
     } catch (error) {
       console.error("Error deleting asset:", error);
-      alert("Failed to decommission asset from the server.");
+      notify("Failed to decommission asset from the server.");
     }
   };
 

@@ -13,6 +13,30 @@ L.Icon.Default.mergeOptions({
 
 const YARD_LOCATION = [25.2861, 56.3314]; // Central Depot Masafi
 
+const ROUTE_COLORS = ['#2563eb', '#059669', '#d97706', '#9333ea', '#dc2626', '#0891b2', '#be185d', '#4d7c0f'];
+
+// Reads the backend's specific reason (JSON `message`/`title`, or a plain-text body) from a failed response
+const readBackendReason = async (response) => {
+  try {
+    const raw = await response.text();
+    try {
+      const body = JSON.parse(raw);
+      return String((typeof body === 'string' ? body : (body?.message || body?.title || '')) || '').trim();
+    } catch {
+      return String(raw || '').trim();
+    }
+  } catch {
+    return '';
+  }
+};
+
+const stopIcon = (n, color) => L.divIcon({
+  className: '',
+  html: `<div style="background:${color};color:#fff;width:22px;height:22px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font:700 11px sans-serif">${n}</div>`,
+  iconSize: [22, 22],
+  iconAnchor: [11, 11],
+});
+
 const MapFlyTo = ({ center }) => {
   const map = useMap();
   useEffect(() => {
@@ -20,6 +44,24 @@ const MapFlyTo = ({ center }) => {
       map.flyTo(center, 13, { duration: 1.5 });
     }
   }, [center, map]);
+  return null;
+};
+
+// Fits the map to the suggested VRP routes whenever they are produced or edited.
+// Runs only when the route set changes, so manual panning/zooming afterwards is left alone.
+const MapFitRoutes = ({ routes, geometry, signature }) => {
+  const map = useMap();
+  const geometryKey = Object.keys(geometry).sort().join(',');
+  useEffect(() => {
+    const pts = [YARD_LOCATION];
+    routes.forEach((r) => {
+      r.stops.forEach((st) => pts.push(st.coordinates));
+      (geometry[r.vehicleId] || []).forEach((pt) => pts.push(pt));
+    });
+    if (pts.length < 2) return;
+    map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 15, animate: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, geometryKey, map]);
   return null;
 };
 
@@ -50,6 +92,13 @@ const AdminDispatchCenter = () => {
   };
 
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const [checkedOrderIds, setCheckedOrderIds] = useState([]);   // rawIds ticked for optimization
+  const [vrpResult, setVrpResult] = useState(null);             // raw suggestion from the API
+  const [vrpRoutes, setVrpRoutes] = useState([]);               // editable copy shown to the admin
+  const [vrpUnassigned, setVrpUnassigned] = useState([]);
+  const [vrpGeometry, setVrpGeometry] = useState({});           // vehicleId -> road polyline
+  const [isApplying, setIsApplying] = useState(false);
+  const [applyErrors, setApplyErrors] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const mapCenter = [25.1028, 56.2872];
@@ -174,13 +223,167 @@ const AdminDispatchCenter = () => {
     fetchAdminRoute(order.coords[0], order.coords[1]);
   };
 
-  const handleRunVRP = () => {
+  const toggleChecked = (rawId) =>
+    setCheckedOrderIds((prev) => (prev.includes(rawId) ? prev.filter((x) => x !== rawId) : [...prev, rawId]));
+
+  const orderByRawId = (rawId) => orders.find((o) => o.rawId === rawId);
+
+  // Step 1 of "Suggest -> Review/Adjust -> Apply": ask the backend for suggestions (nothing is changed on the server)
+  const handleRunVRP = async () => {
     setIsOptimizing(true);
-    setTimeout(() => {
+    setApplyErrors([]);
+    try {
+      const response = await fetch('http://localhost:5191/api/WaterOrders/optimize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ OrderIds: checkedOrderIds })
+      });
+      if (!response.ok) {
+        const reason = await readBackendReason(response);
+        showToast(reason && reason.length <= 250 ? reason : 'Route optimization failed on the backend server.', 'error');
+        return;
+      }
+      const data = await response.json();
+      const routes = (data.routes || []).map((r) => ({ ...r, edited: false }));
+      setVrpResult(data);
+      setVrpRoutes(routes);
+      setVrpUnassigned(data.unassignedOrders || []);
+      setVrpGeometry({});
+      if (routes.length === 0) {
+        showToast(data.unassignedOrders?.length ? `No routes could be built. ${data.unassignedOrders[0].reason} See the skipped orders below.` : 'No pending orders to optimize.', 'error');
+      } else {
+        const assigned = routes.reduce((n, r) => n + r.stops.length, 0);
+        showToast(`Optimization suggests ${routes.length} route(s) for ${assigned} order(s), ${data.totalDistanceKm} km total. Review, adjust, then Apply.`, 'success');
+      }
+    } catch (err) {
+      showToast('Network error while running route optimization.', 'error');
+    } finally {
       setIsOptimizing(false);
-      showToast('VRP Route Optimization completed successfully.', 'success');
-    }, 1200);
+    }
   };
+
+  const resequence = (route) => ({
+    ...route,
+    stops: route.stops.map((st, i) => ({ ...st, stopSequence: i + 1 })),
+    usedCapacity: route.stops.reduce((sum, st) => sum + (st.volumeGallons || 0), 0),
+    edited: true
+  });
+
+  const moveStop = (vehicleId, idx, dir) => {
+    setVrpRoutes((prev) => prev.map((r) => {
+      if (r.vehicleId !== vehicleId) return r;
+      const j = idx + dir;
+      if (j < 0 || j >= r.stops.length) return r;
+      const stops = [...r.stops];
+      [stops[idx], stops[j]] = [stops[j], stops[idx]];
+      return resequence({ ...r, stops });
+    }));
+  };
+
+  const dropStop = (vehicleId, orderId) => {
+    setVrpRoutes((prev) => prev.map((r) => (r.vehicleId === vehicleId ? resequence({ ...r, stops: r.stops.filter((st) => st.orderId !== orderId) }) : r)));
+    setVrpUnassigned((prev) => [...prev, { orderId, reason: 'Removed from the suggestion by admin (dispatch manually if needed).' }]);
+  };
+
+  const reassignStop = (fromVehicleId, orderId, toVehicleId) => {
+    if (!toVehicleId || toVehicleId === fromVehicleId) return;
+    const from = vrpRoutes.find((r) => r.vehicleId === fromVehicleId);
+    const to = vrpRoutes.find((r) => r.vehicleId === toVehicleId);
+    const stop = from?.stops.find((st) => st.orderId === orderId);
+    if (!from || !to || !stop) return;
+    if (to.usedCapacity + (stop.volumeGallons || 0) > to.capacity) {
+      showToast(`Cannot move ORD-${orderId}: ${to.plateNumber} would exceed its ${to.capacity.toLocaleString()} gal capacity.`, 'error');
+      return;
+    }
+    setVrpRoutes((prev) => prev.map((r) => {
+      if (r.vehicleId === fromVehicleId) return resequence({ ...r, stops: r.stops.filter((st) => st.orderId !== orderId) });
+      if (r.vehicleId === toVehicleId) return resequence({ ...r, stops: [...r.stops, stop] });
+      return r;
+    }));
+  };
+
+  // A tanker with no driver of its own: the admin picks one of the approved drivers before applying.
+  const setRouteDriver = (vehicleId, driverIdStr) => {
+    const driver = (vrpResult?.availableDrivers || []).find((d) => String(d.id) === String(driverIdStr));
+    setVrpRoutes((prev) => prev.map((r) => (r.vehicleId === vehicleId
+      ? { ...r, driverId: driver ? driver.id : null, driverName: driver ? driver.name : null }
+      : r)));
+  };
+
+  const discardSuggestions = () => {
+    setVrpResult(null); setVrpRoutes([]); setVrpUnassigned([]); setVrpGeometry({}); setApplyErrors([]);
+  };
+
+  // Step 3: apply the approved assignments through the existing dispatch endpoint (stops in sequence order)
+  const handleApplySuggestions = async () => {
+    const jobs = [];
+    vrpRoutes.forEach((r) => r.stops.forEach((st) => jobs.push({ route: r, stop: st })));
+    if (jobs.length === 0) { showToast('There are no suggested assignments to apply.', 'error'); return; }
+    const noDriver = vrpRoutes.find((r) => r.stops.length > 0 && !r.driverId);
+    if (noDriver) { showToast(`Choose a driver for ${noDriver.plateNumber} before applying.`, 'error'); return; }
+
+    setIsApplying(true);
+    setApplyErrors([]);
+    const failures = [];
+    const succeeded = new Set();
+    for (const { route, stop } of jobs) {
+      try {
+        const response = await fetch(`http://localhost:5191/api/WaterOrders/${stop.orderId}/dispatch`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ AssignedVehicleId: route.vehicleId, AssignedDriverId: route.driverId || 0 })
+        });
+        if (response.ok) {
+          succeeded.add(stop.orderId);
+        } else {
+          const reason = await readBackendReason(response);
+          failures.push({ orderId: stop.orderId, plate: route.plateNumber, status: response.status, message: reason || 'Dispatch was rejected by the server.' });
+        }
+      } catch {
+        failures.push({ orderId: stop.orderId, plate: route.plateNumber, status: 0, message: 'Network error while dispatching.' });
+      }
+    }
+
+    setVrpRoutes((prev) => prev
+      .map((r) => resequence({ ...r, stops: r.stops.filter((st) => !succeeded.has(st.orderId)) }))
+      .filter((r) => r.stops.length > 0));
+    setApplyErrors(failures);
+    setCheckedOrderIds((prev) => prev.filter((id) => !succeeded.has(id)));
+    setIsApplying(false);
+
+    if (failures.length === 0) {
+      showToast(`Dispatched ${succeeded.size} order(s) from the optimized routes.`, 'success');
+      discardSuggestions();
+    } else {
+      showToast(`${succeeded.size} dispatched, ${failures.length} failed: ${failures[0].message}`, 'error');
+    }
+    fetchData();
+  };
+
+  // Real road geometry per suggested vehicle (falls back to straight legs if OSRM is unavailable)
+  const routeSignature = vrpRoutes.map((r) => `${r.vehicleId}:${r.stops.map((st) => st.orderId).join(',')}`).join('|');
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const geo = {};
+      for (const r of vrpRoutes) {
+        if (r.stops.length === 0) continue;
+        const pts = [YARD_LOCATION, ...r.stops.map((st) => st.coordinates), YARD_LOCATION];
+        try {
+          const coords = pts.map((pt) => `${pt[1]},${pt[0]}`).join(';');
+          const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`);
+          const data = await res.json();
+          geo[r.vehicleId] = data.routes?.length ? data.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]) : pts;
+        } catch {
+          geo[r.vehicleId] = pts;
+        }
+      }
+      if (!cancelled) setVrpGeometry(geo);
+    };
+    if (vrpRoutes.length > 0) load();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeSignature]);
 
   const handleConfirmDispatch = async () => {
     if (!selectedOrder || !selectedAsset) {
@@ -205,7 +408,20 @@ const AdminDispatchCenter = () => {
         setAdminRouteCoords([]);
         fetchData();
       } else {
-        showToast("Failed to confirm dispatch on backend server.", 'error');
+        // Surface the backend's specific reason (400/404 `message`, or a plain-text body) when available
+        let reason = '';
+        try {
+          const raw = await response.text();
+          try {
+            const body = JSON.parse(raw);
+            reason = (typeof body === 'string' ? body : (body?.message || body?.title || '')) || '';
+          } catch {
+            reason = raw;
+          }
+        } catch { /* no readable body */ }
+        reason = String(reason || '').trim();
+        const useReason = reason && reason.length <= 250 && (response.status === 400 || response.status === 404);
+        showToast(useReason ? reason : "Failed to confirm dispatch on backend server.", 'error');
       }
     } catch (err) {
       showToast("Network error while confirming dispatch.", 'error');
@@ -400,7 +616,7 @@ Authorized By: Al-Waqar Dispatch Operations Management
               className="flex items-center gap-2 bg-[#0B2A4D] hover:bg-blue-900 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-md transition cursor-pointer disabled:opacity-50"
             >
               <Navigation size={14} className={isOptimizing ? 'animate-spin' : ''} />
-              <span>{isOptimizing ? 'Optimizing Routes...' : 'Run VRP Optimization'}</span>
+              <span>{isOptimizing ? 'Optimizing Routes...' : `Run VRP Optimization${checkedOrderIds.length ? ` (${checkedOrderIds.length} selected)` : ''}`}</span>
             </button>
           )}
         </div>
@@ -503,7 +719,19 @@ Authorized By: Al-Waqar Dispatch Operations Management
                           }`}
                         >
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-black text-[#0B2A4D]">{order.id}</span>
+                            <span className="text-xs font-black text-[#0B2A4D] flex items-center gap-2">
+                              {order.status === 'Pending' && (
+                                <input
+                                  type="checkbox"
+                                  title="Include in route optimization"
+                                  checked={checkedOrderIds.includes(order.rawId)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => toggleChecked(order.rawId)}
+                                  className="h-4 w-4 accent-[#0B2A4D] cursor-pointer"
+                                />
+                              )}
+                              {order.id}
+                            </span>
                             <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase ${
                               order.status === 'Pending' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
                             }`}>
@@ -538,6 +766,7 @@ Authorized By: Al-Waqar Dispatch Operations Management
                 <MapContainer center={mapCenter} zoom={11} style={{ height: '100%', width: '100%' }}>
                   <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
                   <MapFlyTo center={currentMapCenter} />
+                  {vrpRoutes.length > 0 && <MapFitRoutes routes={vrpRoutes} geometry={vrpGeometry} signature={routeSignature} />}
                   
                   {/* Central Yard Depot Marker */}
                   <Marker position={YARD_LOCATION}>
@@ -556,6 +785,27 @@ Authorized By: Al-Waqar Dispatch Operations Management
                       </Popup>
                     </Marker>
                   ))}
+
+                  {/* Suggested VRP routes: one color per vehicle */}
+                  {vrpRoutes.map((r, idx) => {
+                    const color = ROUTE_COLORS[idx % ROUTE_COLORS.length];
+                    const line = vrpGeometry[r.vehicleId] || [YARD_LOCATION, ...r.stops.map((st) => st.coordinates), YARD_LOCATION];
+                    return (
+                      <React.Fragment key={`vrp-${r.vehicleId}`}>
+                        {r.stops.length > 0 && <Polyline positions={line} color={color} weight={5} opacity={0.9} dashArray={r.edited ? '8 8' : undefined} />}
+                        {r.stops.map((st) => (
+                          <Marker key={`vrp-${r.vehicleId}-${st.orderId}`} position={st.coordinates} icon={stopIcon(st.stopSequence, color)}>
+                            <Popup>
+                              <div className="text-xs space-y-1">
+                                <strong>{r.plateNumber} · Stop {st.stopSequence}</strong><br />
+                                <span>ORD-{st.orderId} ({(st.volumeGallons || 0).toLocaleString()} gal)</span>
+                              </div>
+                            </Popup>
+                          </Marker>
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
 
                   {/* Admin OSRM Route Polyline Preview */}
                   {adminRouteCoords.length > 0 && (
@@ -587,6 +837,138 @@ Authorized By: Al-Waqar Dispatch Operations Management
               )}
             </div>
           </div>
+
+          {/* SUGGESTED ROUTES (VRP): review / adjust / apply */}
+          {(vrpResult || vrpRoutes.length > 0) && (
+            <div className="bg-white rounded-3xl shadow-sm border border-gray-200 p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                <div>
+                  <h2 className="text-xs font-black text-gray-900 uppercase tracking-wider flex items-center gap-2">
+                    <Navigation size={16} className="text-blue-600" /> Suggested Routes (VRP)
+                  </h2>
+                  <p className="text-[11px] text-gray-400 font-medium mt-0.5">
+                    {vrpRoutes.length} route(s) · {vrpRoutes.reduce((n, r) => n + r.stops.length, 0)} order(s) ·{' '}
+                    {Math.round(vrpRoutes.reduce((n, r) => n + (r.totalDistanceKm || 0), 0) * 10) / 10} km est. ·
+                    matrix: {vrpResult?.matrixSource || 'n/a'}. Nothing is dispatched until you press Apply.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={discardSuggestions} disabled={isApplying} className="px-4 py-2 rounded-xl text-xs font-black border border-gray-200 text-gray-600 hover:bg-gray-50 cursor-pointer disabled:opacity-50">Discard</button>
+                  <button onClick={handleApplySuggestions} disabled={isApplying || vrpRoutes.every((r) => r.stops.length === 0)} className="px-5 py-2 rounded-xl text-xs font-black bg-[#0B2A4D] hover:bg-blue-900 text-white shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                    {isApplying ? 'Applying...' : 'Apply Suggestions'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {vrpRoutes.map((r, idx) => {
+                  const color = ROUTE_COLORS[idx % ROUTE_COLORS.length];
+                  const pct = Math.min(100, Math.round((r.usedCapacity / (r.capacity || 1)) * 100));
+                  return (
+                    <div key={r.vehicleId} className="rounded-2xl border-2 border-gray-200 p-4 space-y-3" style={{ borderColor: color }}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-black text-[#0B2A4D]">{r.plateNumber}</h3>
+                          {r.needsDriver ? (
+                            <label className="flex items-center gap-1.5 text-[11px] text-amber-700 font-semibold">
+                              Driver:
+                              <select
+                                value={r.driverId || ''}
+                                onChange={(e) => setRouteDriver(r.vehicleId, e.target.value)}
+                                className="border border-amber-300 bg-amber-50 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-gray-800 max-w-[160px]"
+                              >
+                                <option value="">Select driver…</option>
+                                {(vrpResult?.availableDrivers || [])
+                                  .filter((d) => d.id === r.driverId || !vrpRoutes.some((o) => o.vehicleId !== r.vehicleId && o.driverId === d.id))
+                                  .map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                              </select>
+                            </label>
+                          ) : (
+                            <p className="text-[11px] text-gray-500 font-semibold">Driver: {r.driverName || 'Unassigned'}</p>
+                          )}
+                        </div>
+                        <div className="text-right text-[11px] font-bold text-gray-600">
+                          <div>{r.totalDistanceKm} km · {Math.round(r.totalDurationMinutes)} min</div>
+                          {r.edited && <div className="text-amber-600">Edited · distance/ETA estimates are from the original suggestion</div>}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[11px] font-bold text-gray-500 mb-1">
+                          <span>Load {r.usedCapacity.toLocaleString()} / {r.capacity.toLocaleString()} gal</span>
+                          <span>{pct}%</span>
+                        </div>
+                        <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${pct}%`, background: color }} /></div>
+                      </div>
+                      {r.stops.length === 0 ? (
+                        <p className="text-[11px] text-gray-400 font-semibold">No stops left on this vehicle.</p>
+                      ) : (
+                        <ol className="space-y-2">
+                          {r.stops.map((st, i) => {
+                            const ord = orderByRawId(st.orderId);
+                            return (
+                              <li key={st.orderId} className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2">
+                                <span className="w-6 h-6 rounded-full text-white text-[11px] font-black flex items-center justify-center shrink-0" style={{ background: color }}>{st.stopSequence}</span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-black text-gray-900 truncate">ORD-{st.orderId} · {(st.volumeGallons || 0).toLocaleString()} gal{ord ? ` · ${ord.customer}` : ''}</div>
+                                  <div className="text-[11px] text-gray-500 font-medium truncate">ETA {Math.round(st.etaMinutes)} min · +{st.distanceFromPrevKm} km{st.address ? ` · ${st.address}` : ''}</div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button title="Move up" disabled={i === 0 || isApplying} onClick={() => moveStop(r.vehicleId, i, -1)} className="px-1.5 py-1 text-xs rounded border border-gray-200 hover:bg-white disabled:opacity-30 cursor-pointer">▲</button>
+                                  <button title="Move down" disabled={i === r.stops.length - 1 || isApplying} onClick={() => moveStop(r.vehicleId, i, 1)} className="px-1.5 py-1 text-xs rounded border border-gray-200 hover:bg-white disabled:opacity-30 cursor-pointer">▼</button>
+                                  {vrpRoutes.length > 1 && (
+                                    <select
+                                      title="Reassign to another vehicle"
+                                      value=""
+                                      disabled={isApplying}
+                                      onChange={(e) => reassignStop(r.vehicleId, st.orderId, Number(e.target.value))}
+                                      className="text-[11px] border border-gray-200 rounded px-1 py-1 bg-white max-w-[90px] cursor-pointer"
+                                    >
+                                      <option value="">Move…</option>
+                                      {vrpRoutes.filter((o) => o.vehicleId !== r.vehicleId).map((o) => (
+                                        <option key={o.vehicleId} value={o.vehicleId}>{o.plateNumber}</option>
+                                      ))}
+                                    </select>
+                                  )}
+                                  <button title="Remove from suggestion" disabled={isApplying} onClick={() => dropStop(r.vehicleId, st.orderId)} className="px-1.5 py-1 text-xs rounded border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-30">✕</button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {applyErrors.length > 0 && (
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-1">
+                  <h4 className="text-xs font-black text-red-700 uppercase tracking-wider">Could not dispatch</h4>
+                  {applyErrors.map((e) => (
+                    <p key={e.orderId} className="text-xs text-red-700 font-medium">ORD-{e.orderId} → {e.plate}: {e.message}{e.status ? ` (${e.status})` : ''}</p>
+                  ))}
+                </div>
+              )}
+
+              {vrpUnassigned.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-1">
+                  <h4 className="text-xs font-black text-amber-800 uppercase tracking-wider">Unassigned / skipped orders</h4>
+                  {vrpUnassigned.map((u, i) => (
+                    <p key={`${u.orderId}-${i}`} className="text-xs text-amber-800 font-medium">ORD-{u.orderId}: {u.reason}</p>
+                  ))}
+                </div>
+              )}
+
+              {(vrpResult?.skippedVehicles || []).length > 0 && (
+                <details className="text-xs text-gray-500">
+                  <summary className="cursor-pointer font-bold">{vrpResult.skippedVehicles.length} vehicle(s) not used</summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {vrpResult.skippedVehicles.map((v) => (<li key={v.vehicleId}>{v.plateNumber}: {v.reason}</li>))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
 
           {/* DYNAMIC FLEET COMPLIANCE & VERIFICATION MATRIX WITH SEARCH */}
           <div id="verification-matrix" className="bg-white rounded-3xl shadow-sm border border-gray-200 p-6 space-y-4">

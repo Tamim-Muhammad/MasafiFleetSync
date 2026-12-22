@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import { Users, Shield, UserCheck, UserX, Lock, Key, X, Plus, Search, Filter } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const AdminUsersRoles = () => {
   const { darkMode } = useOutletContext();
@@ -56,17 +57,17 @@ const AdminUsersRoles = () => {
       await axios.put(`http://localhost:5191/api/Users/${user.rawId}`, updatedPayload);
       
       fetchUsers();
-      alert(`Account status updated to ${newStatus}.`);
+      notify(`Account status updated to ${newStatus}.`);
     } catch (error) {
       console.error("Status update error:", error.response?.data || error);
-      alert(error.response?.data?.message || "Failed to update account status on the server.");
+      notify(error.response?.data?.message || "Failed to update account status on the server.");
     }
   };
 
   const handleAddUserSubmit = async (e) => {
     e.preventDefault();
     if (!newUser.name || !newUser.email || !newUser.password) {
-      alert("Please fill in all required fields.");
+      notify("Please fill in all required fields.");
       return;
     }
 
@@ -85,10 +86,10 @@ const AdminUsersRoles = () => {
       setIsModalOpen(false);
       setNewUser({ name: '', email: '', password: '', role: 'Dispatcher / Operator', phoneNumber: '' });
       fetchUsers();
-      alert(`Staff user ${newUser.name} created successfully! Credentials are now active for system login.`);
+      notify(`Staff user ${newUser.name} created successfully! Credentials are now active for system login.`);
     } catch (error) {
       console.error("Creation error:", error.response?.data || error);
-      alert(error.response?.data?.message || "Failed to create new user on the server.");
+      notify(error.response?.data?.message || "Failed to create new user on the server.");
     } finally {
       setIsSubmitting(false);
     }

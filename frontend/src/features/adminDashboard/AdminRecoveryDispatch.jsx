@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, MapPin, CheckCircle2, Clock, PlusCircle, X, ArrowRight, ShieldAlert, Truck, User, Filter, Phone, Search } from 'lucide-react';
+import { notify } from '../../utils/notify';
 
 const AdminRecoveryDispatch = () => {
   const [incidents, setIncidents] = useState([]);
@@ -53,7 +54,7 @@ const AdminRecoveryDispatch = () => {
         }));
         setSelectedIncident(null);
       } else {
-        alert("Failed to update status in the database.");
+        notify("Failed to update status in the database.");
       }
     } catch (error) {
       console.error("Update error:", error);
@@ -88,7 +89,7 @@ const AdminRecoveryDispatch = () => {
         setManualForm({ name: '', phone: '', vehicleType: '', issue: '', location: '' });
         fetchIncidents(); 
       } else {
-        alert("Failed to save manual intake.");
+        notify("Failed to save manual intake.");
       }
     } catch (error) {
       console.error("Manual intake error:", error);
