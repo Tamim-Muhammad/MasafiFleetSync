@@ -5,7 +5,7 @@ import EmergencySection from '../components/sections/emergency/EmergencySection'
 
 const Home = () => {
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 w-full overflow-x-clip">
       <Navbar />
       
       <main>
