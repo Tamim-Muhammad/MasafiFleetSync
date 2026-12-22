@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { notify } from '../../utils/notify';
+import { getSessionDriverId } from '../../utils/authSession';
+
+// A document counts as uploaded only when it has a real file (not empty / the 'pending' placeholder)
+const isUploaded = (url) => !!url && String(url).trim() !== '' && !/(^|\/)pending$/i.test(String(url).trim());
 import { 
   FileText, 
   FileCheck,
@@ -24,7 +29,7 @@ const DriverDocuments = () => {
   const [error, setError] = useState(null);
   const [driverMeta, setDriverMeta] = useState(null);
   const [viewingDoc, setViewingDoc] = useState(null);
-  const [driverId, setDriverId] = useState(28);
+  const [driverId, setDriverId] = useState(null);
 
   useEffect(() => {
     fetchRegisteredDocuments();
@@ -35,19 +40,14 @@ const DriverDocuments = () => {
       setLoading(true);
       setError(null);
 
-      // Aligned with multi-tab session storage and fallback to ID 28 (Khalid's Driver Roster ID)
-      const storedUser = sessionStorage.getItem('driverUser') 
-        ? JSON.parse(sessionStorage.getItem('driverUser')) 
-        : (sessionStorage.getItem('user') ? JSON.parse(sessionStorage.getItem('user')) : 
-           (localStorage.getItem('driverUser') ? JSON.parse(localStorage.getItem('driverUser')) : 
-            (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null)));
-        
-      let currentDriverId = storedUser?.id || storedUser?.driverId || storedUser?.DriverId || 28;
-
-      if (typeof currentDriverId === 'string' && currentDriverId.includes('-')) {
-        currentDriverId = parseInt(currentDriverId.split('-')[1]);
+      // Driver ID comes strictly from the signed-in session (no hardcoded fallbacks)
+      const currentDriverId = getSessionDriverId();
+      if (!currentDriverId) {
+        setError('We could not identify your driver profile. Please sign in again.');
+        setLoading(false);
+        return;
       }
-      
+
       setDriverId(currentDriverId);
 
       const response = await axios.get(`http://localhost:5191/api/drivers/${currentDriverId}/documents`);
@@ -204,16 +204,36 @@ const DriverDocuments = () => {
                   <span className="text-[11px] text-gray-400 font-medium uppercase tracking-wide">{doc.type}</span>
                   <div className="flex space-x-2">
                     <button 
-                      onClick={() => setViewingDoc(doc)}
+                      onClick={() => setViewingDoc(isUploaded(doc.fileUrl) ? doc : { ...doc, fileUrl: '' })}
                       className="bg-white hover:bg-blue-50 text-gray-700 hover:text-blue-600 text-xs font-semibold px-3 py-1.5 rounded-xl border border-gray-200 transition-colors flex items-center space-x-1 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       <span>Inspect</span>
                     </button>
                     {/* DIRECT API DOWNLOAD LINK */}
-                    {doc.fileUrl && (
+                    {isUploaded(doc.fileUrl) && (
                       <a 
                         href={`http://localhost:5191/api/drivers/${driverId}/download/${doc.category}`}
+                        onClick={async (e) => {
+                          // Authenticated download: a plain link cannot send the Bearer token
+                          e.preventDefault();
+                          try {
+                            const res = await fetch(`http://localhost:5191/api/drivers/${driverId}/download/${doc.category}`);
+                            if (!res.ok) throw new Error('download failed');
+                            const blob = await res.blob();
+                            const cd = res.headers.get('Content-Disposition') || '';
+                            const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+                            const link = document.createElement('a');
+                            link.href = URL.createObjectURL(blob);
+                            link.download = m ? decodeURIComponent(m[1]) : `${doc.category}`;
+                            document.body.appendChild(link);
+                            link.click();
+                            link.remove();
+                            URL.revokeObjectURL(link.href);
+                          } catch {
+                            notify('Failed to download the document.');
+                          }
+                        }}
                         className="bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold px-3 py-1.5 rounded-xl border border-gray-200 transition-colors flex items-center space-x-1 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5 text-gray-500" />

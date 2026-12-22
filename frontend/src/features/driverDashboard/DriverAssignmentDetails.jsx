@@ -18,6 +18,8 @@ import {
   LayoutDashboard,
   Map
 } from 'lucide-react';
+import { notify } from '../../utils/notify';
+import { getSessionDriverId } from '../../utils/authSession';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -33,11 +35,14 @@ const DriverAssignmentDetails = () => {
   const [lastCoords, setLastCoords] = useState({ lat: 25.1028, lng: 56.2872 });
   const [routeCoordinates, setRouteCoordinates] = useState([]);
 
-  // Bulletproof fallback: Default to Khalid's ID (28) if localStorage is missing or set to 11
-  const storedUserId = Number(localStorage.getItem('userId'));
-  const driverId = (!storedUserId || storedUserId === 11) ? 28 : storedUserId; 
+  // Driver ID comes strictly from the signed-in session (no hardcoded fallbacks)
+  const driverId = getSessionDriverId();
 
   const fetchActiveAssignment = async () => {
+    if (!driverId) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await fetch(`http://localhost:5191/api/WaterOrders/driver/${driverId}/active`);
@@ -112,15 +117,25 @@ const DriverAssignmentDetails = () => {
       });
 
       if (res.ok) {
-        alert(`Job status successfully updated to: ${newStatus}. Vehicle is now restored to available pool.`);
+        notify(`Job status successfully updated to: ${newStatus}. Vehicle is now restored to available pool.`);
         fetchActiveAssignment();
       } else {
-        alert("Failed to update status on server.");
+        notify("Failed to update status on server.");
       }
     } catch (err) {
       console.error("Status update error:", err);
     }
   };
+
+  if (!driverId) {
+    return (
+      <div className="w-full max-w-lg mx-auto mt-16 bg-white border border-gray-200 rounded-2xl p-8 text-center space-y-3 shadow-sm">
+        <h2 className="text-lg font-bold text-gray-900">Please sign in again</h2>
+        <p className="text-sm text-gray-600">We couldn't identify your driver profile from your session.</p>
+        <button onClick={() => navigate('/login')} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl cursor-pointer">Go to Sign In</button>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (

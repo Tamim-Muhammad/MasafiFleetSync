@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { getSessionDriverId } from '../../utils/authSession';
 import { 
   ShieldCheck, 
   FileText, 
@@ -46,17 +47,12 @@ const DriverComplianceDetails = () => {
       setLoading(true);
       setError(null);
 
-      // Aligned with multi-tab session storage and fallback to ID 28 (Khalid's Driver Roster ID)
-      const storedUser = sessionStorage.getItem('driverUser') 
-        ? JSON.parse(sessionStorage.getItem('driverUser')) 
-        : (sessionStorage.getItem('user') ? JSON.parse(sessionStorage.getItem('user')) : 
-           (localStorage.getItem('driverUser') ? JSON.parse(localStorage.getItem('driverUser')) : 
-            (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null)));
-        
-      let currentDriverId = storedUser?.id || storedUser?.driverId || storedUser?.DriverId || 28;
-
-      if (typeof currentDriverId === 'string' && currentDriverId.includes('-')) {
-        currentDriverId = parseInt(currentDriverId.split('-')[1]);
+      // Driver ID comes strictly from the signed-in session (no hardcoded fallbacks)
+      const currentDriverId = getSessionDriverId();
+      if (!currentDriverId) {
+        setError('We could not identify your driver profile. Please sign in again.');
+        setLoading(false);
+        return;
       }
 
       // Fetch documents and driver details
@@ -140,15 +136,11 @@ const DriverComplianceDetails = () => {
       setIsSubmitted(true);
       setUploadError(null);
 
-      const storedUser = sessionStorage.getItem('driverUser') 
-        ? JSON.parse(sessionStorage.getItem('driverUser')) 
-        : (sessionStorage.getItem('user') ? JSON.parse(sessionStorage.getItem('user')) : 
-           (localStorage.getItem('driverUser') ? JSON.parse(localStorage.getItem('driverUser')) : 
-            (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null)));
-        
-      let currentDriverId = storedUser?.id || storedUser?.driverId || storedUser?.DriverId || 28;
-      if (typeof currentDriverId === 'string' && currentDriverId.includes('-')) {
-        currentDriverId = parseInt(currentDriverId.split('-')[1]);
+      const currentDriverId = getSessionDriverId();
+      if (!currentDriverId) {
+        setUploadError('We could not identify your driver profile. Please sign in again.');
+        setIsSubmitted(false);
+        return;
       }
 
       const formData = new FormData();

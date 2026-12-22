@@ -9,6 +9,7 @@ const DriverDashboardHeader = () => {
   
   const [driverName, setDriverName] = useState('Driver');
   const [driverProfileImage, setDriverProfileImage] = useState(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   
   // FIXED: Strictly bounds to driverId ONLY. Eradicated user table fallbacks.
   const [driverUserId, setDriverUserId] = useState(() => {
@@ -138,7 +139,7 @@ const DriverDashboardHeader = () => {
   }, []);
 
   return (
-    <header className="bg-white border-b border-gray-200 px-8 py-4 flex items-center justify-between sticky top-0 z-40 shadow-xs font-sans">
+    <header className="bg-white border-b border-gray-200 pl-16 pr-4 sm:pr-8 lg:pl-8 py-4 flex items-center justify-between sticky top-0 z-40 shadow-xs font-sans">
       <div>
         <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
           {greeting.text}, {driverName} <span className="inline-block">{greeting.icon}</span>
@@ -205,10 +206,11 @@ const DriverDashboardHeader = () => {
 
         {/* Clean, Driver Identity Badge with Profile Image support */}
         <div className="flex items-center space-x-3 border-l pl-6 border-gray-200">
-          {driverProfileImage ? (
+          {driverProfileImage && driverProfileImage !== 'default_profile.png' && !avatarFailed ? (
             <img 
               src={`http://localhost:5191/uploads/${driverProfileImage}`} 
               alt={driverName} 
+              onError={() => setAvatarFailed(true)}
               className="w-9 h-9 rounded-full object-cover border border-blue-500 shadow-xs"
             />
           ) : (

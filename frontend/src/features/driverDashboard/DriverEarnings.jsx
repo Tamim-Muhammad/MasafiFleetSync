@@ -29,11 +29,16 @@ const DriverEarnings = () => {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  // Retrieve driver ID matching other driver screens
-  const storedUserId = Number(localStorage.getItem('userId'));
-  const driverId = (!storedUserId || storedUserId === 11) ? 28 : storedUserId;
+  // Logged-in driver, as saved by the login page (user.id only when driverId is missing)
+  const storedUser = JSON.parse(sessionStorage.getItem('user') || '{}');
+  const driverId = storedUser.driverId || storedUser.id || null;
 
   const fetchEarningsAndHistory = async () => {
+    if (!driverId) {
+      setEarningsData(getEmptyEarnings());
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await fetch(`http://localhost:5191/api/DriverDeliveries/driver/${driverId}`);
@@ -43,7 +48,7 @@ const DriverEarnings = () => {
         
         // Map backend delivery records into transaction items with precise dynamic time tags
         const mappedTransactions = records.map((r, index) => {
-          const gross = r.amount || r.Amount || 227.00;
+          const gross = r.amount || r.Amount || 0;
           const commission = gross * 0.10;
           const net = gross - commission;
           const dateObj = r.completedAt ? new Date(r.completedAt) : new Date();
@@ -55,9 +60,9 @@ const DriverEarnings = () => {
 
           return {
             id: r.jobReference || r.JobReference || `J-${index}`,
-            client: r.clientName || r.ClientName || 'B2B Client',
-            service: r.serviceDescription || r.ServiceDescription || 'Water Tanker Delivery (1000 Gallons)',
-            location: r.location || r.Location || 'Fujairah Residential Villa, Al-Hail Industrial Zone, Fujairah',
+            client: r.clientName || r.ClientName || 'N/A',
+            service: r.serviceDescription || r.ServiceDescription || 'N/A',
+            location: r.location || r.Location || 'N/A',
             grossAmount: gross.toFixed(2),
             commission: commission.toFixed(2),
             netAmount: net.toFixed(2),

@@ -144,7 +144,7 @@ const DriverSupport = () => {
           <div>
             <h4 className="font-bold text-gray-400 text-xs uppercase tracking-wider">Email Support</h4>
             <span className="text-xs font-bold text-gray-800 mt-1 block truncate">
-              support@masafifleetsync.com
+              support@alwaqartransport.com
             </span>
           </div>
         </div>

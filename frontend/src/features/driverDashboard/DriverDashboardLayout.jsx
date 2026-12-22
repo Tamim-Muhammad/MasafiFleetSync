@@ -1,5 +1,6 @@
 import React, { useState, createContext, useContext, useEffect } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
+import ResponsiveSidebar from '../../components/layout/ResponsiveSidebar';
 import DriverSidebar from './DriverSidebar';
 import DriverDashboardHeader from './DriverDashboardHeader';
 import SOSModal from '../customerDashboard/SOSModal'; 
@@ -80,15 +81,15 @@ const DriverDashboardLayout = () => {
       <div className={`flex min-h-screen font-sans relative transition-colors duration-200 ${
         darkMode ? 'bg-slate-950 text-gray-100 dark' : 'bg-gray-100 text-gray-900'
       }`}>
-        <DriverSidebar darkMode={darkMode} />
+        <ResponsiveSidebar><DriverSidebar darkMode={darkMode} /></ResponsiveSidebar>
         <div className="flex-1 flex flex-col min-w-0">
           <DriverDashboardHeader darkMode={darkMode} />
-          <main className="flex-1 p-6 pb-24 overflow-y-auto">
+          <main className="flex-1 p-4 sm:p-6 pb-24 overflow-y-auto">
             <Outlet context={{ darkMode, setDarkMode }} />
           </main>
         </div>
 
-        <div className="fixed bottom-6 right-6 z-50">
+        <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50">
           <button
             onClick={() => setIsSOSOpen(true)}
             className="bg-red-600 hover:bg-red-700 text-white rounded-full p-4 shadow-2xl flex items-center space-x-3 transition-all transform hover:scale-105 border-4 border-white dark:border-slate-800 animate-pulse cursor-pointer"

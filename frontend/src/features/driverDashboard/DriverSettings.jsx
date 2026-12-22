@@ -18,18 +18,21 @@ import {
   Sliders
 } from 'lucide-react';
 import axios from 'axios';
+import { notify } from '../../utils/notify';
 
 const DriverSettings = () => {
   const { darkMode, setDarkMode } = useOutletContext();
    
   const [profileData, setProfileData] = useState(() => {
     const storedUser = JSON.parse(sessionStorage.getItem('user') || '{}');
-    const resolvedId = storedUser.id || storedUser.driverId || Number(sessionStorage.getItem('userId')) || 28;
+    // userId = Users.Id (used for Users/{id}/... calls); driverId = Drivers.Id (display only)
+    const resolvedUserId = storedUser.id || storedUser.userId || Number(sessionStorage.getItem('userId')) || null;
     return {
       fullName: storedUser.fullName || storedUser.name || storedUser.username || 'Khalid',
       phone: storedUser.phone || storedUser.phoneNumber || '+971 50 882 1944',
       email: storedUser.email || 'khalid.driver@alwaqartransport.ae',
-      driverId: resolvedId
+      userId: resolvedUserId,
+      driverId: storedUser.driverId || resolvedUserId
     };
   });
 
@@ -78,13 +81,21 @@ const DriverSettings = () => {
     }, 2000);
   };
 
-  const handleProfileSubmit = (e) => {
+  const handleProfileSubmit = async (e) => {
     e.preventDefault();
     const storedUser = JSON.parse(sessionStorage.getItem('user') || '{}');
     const currentEmail = storedUser.email || 'khalid.driver@alwaqartransport.ae';
 
     if (profileData.email.trim().toLowerCase() !== currentEmail.toLowerCase()) {
+      try {
+        await axios.post('http://localhost:5191/api/Auth/send-otp', { Email: profileData.email });
+      } catch (err) {
+        notify(err.response?.data?.message || 'Failed to send verification code.');
+        return;
+      }
       setPendingProfileData(profileData);
+      setOtpCode('');
+      setOtpError('');
       setShowOtpModal(true);
       return;
     }
@@ -96,7 +107,12 @@ const DriverSettings = () => {
     setProfileLoading(true);
     try {
       // Calls backend database to persist name and email changes
-      await axios.put(`http://localhost:5191/api/Users/${profileData.driverId}/profile`, {
+      if (!profileData.userId) {
+        notify('Could not identify your account. Please sign in again.');
+        setProfileLoading(false);
+        return;
+      }
+      await axios.put(`http://localhost:5191/api/Users/${profileData.userId}/profile`, {
         FullName: data.fullName,
         Email: data.email
       });
@@ -110,16 +126,21 @@ const DriverSettings = () => {
       setSavedProfile(true);
       setTimeout(() => setSavedProfile(false), 2500);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update profile in database.');
+      notify(err.response?.data?.message || 'Failed to update profile in database.');
     } finally {
       setProfileLoading(false);
     }
   };
 
-  const handleVerifyOtp = (e) => {
+  const handleVerifyOtp = async (e) => {
     e.preventDefault();
-    if (otpCode !== '123456') {
-      setOtpError('Invalid verification code. (Demo code: 123456)');
+    try {
+      await axios.post('http://localhost:5191/api/Auth/verify-otp', {
+        Email: pendingProfileData?.email || '',
+        Otp: otpCode
+      });
+    } catch (err) {
+      setOtpError(err.response?.data?.message || 'Invalid verification code.');
       return;
     }
     setShowOtpModal(false);
@@ -157,7 +178,12 @@ const DriverSettings = () => {
 
     setPassLoading(true);
     try {
-      await axios.put(`http://localhost:5191/api/Users/${profileData.driverId}/password`, {
+      if (!profileData.userId) {
+        setPassError('Could not identify your account. Please sign in again.');
+        setPassLoading(false);
+        return;
+      }
+      await axios.put(`http://localhost:5191/api/Users/${profileData.userId}/password`, {
         CurrentPassword: passData.currentPassword,
         NewPassword: passData.newPassword
       });
@@ -172,11 +198,17 @@ const DriverSettings = () => {
     }
   };
 
-  const handleForgotEmailSubmit = (e) => {
+  const handleForgotEmailSubmit = async (e) => {
     e.preventDefault();
     setForgotError('');
     if (forgotEmail.trim().toLowerCase() !== profileData.email.toLowerCase()) {
       setForgotError('Email not found in our registry.');
+      return;
+    }
+    try {
+      await axios.post('http://localhost:5191/api/Auth/forgot-password', { Email: forgotEmail.trim() });
+    } catch (err) {
+      setForgotError(err.response?.data?.message || 'Failed to send verification code.');
       return;
     }
     setForgotStep(2);
@@ -185,8 +217,8 @@ const DriverSettings = () => {
   const handleForgotOtpSubmit = (e) => {
     e.preventDefault();
     setForgotError('');
-    if (forgotOtp !== '123456') {
-      setForgotError('Invalid verification code. (Demo code: 123456)');
+    if (!/^\d{6}$/.test(forgotOtp)) {
+      setForgotError('Please enter the 6-digit verification code.');
       return;
     }
     setForgotStep(3);
@@ -201,9 +233,10 @@ const DriverSettings = () => {
     }
 
     try {
-      // Calls backend to overwrite password securely without requiring old password during recovery
-      await axios.put(`http://localhost:5191/api/Users/${profileData.driverId}/password`, {
-        CurrentPassword: "", 
+      // Recovery goes through the OTP-protected reset endpoint (code is validated server-side)
+      await axios.post('http://localhost:5191/api/Auth/reset-password', {
+        Email: forgotEmail.trim(),
+        Otp: forgotOtp,
         NewPassword: forgotNewPass
       });
 
@@ -218,6 +251,7 @@ const DriverSettings = () => {
       }, 2500);
     } catch (err) {
       setForgotError(err.response?.data?.message || 'Failed to reset password.');
+      if (err.response?.status === 400 && /code/i.test(err.response?.data?.message || '')) setForgotStep(2);
     }
   };
 
@@ -471,7 +505,7 @@ const DriverSettings = () => {
             </div>
 
             <p className="text-xs text-gray-600 leading-relaxed">
-              For security compliance, changing your registered email requires entering the 6-digit confirmation code dispatched to your inbox. <strong className="text-blue-600">(Demo code: 123456)</strong>
+              For security compliance, changing your registered email requires entering the 6-digit confirmation code dispatched to your inbox.
             </p>
 
             {otpError && (
@@ -551,7 +585,7 @@ const DriverSettings = () => {
 
                 {forgotStep === 2 && (
                   <form onSubmit={handleForgotOtpSubmit} className="space-y-4 text-xs">
-                    <p className="text-gray-600 leading-relaxed">A 6-digit confirmation code has been dispatched to <strong className="text-blue-600">{forgotEmail}</strong>. <span className="text-gray-400">(Demo code: 123456)</span></p>
+                    <p className="text-gray-600 leading-relaxed">A 6-digit confirmation code has been dispatched to <strong className="text-blue-600">{forgotEmail}</strong>.</p>
                     <input type="text" maxLength="6" required placeholder="Enter 6-digit code" value={forgotOtp} onChange={(e) => setForgotOtp(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-center font-mono text-lg font-bold tracking-widest text-gray-900 focus:outline-none focus:border-blue-500" />
                     <div className="flex items-center space-x-3 pt-2">
                       <button type="button" onClick={() => setForgotStep(1)} className="w-1/2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3 rounded-xl transition-colors cursor-pointer">Back</button>
