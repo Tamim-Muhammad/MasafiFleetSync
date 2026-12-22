@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Logs
 logs
 *.log
@@ -8,10 +7,17 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
+node_modules/
+dist/
 dist-ssr
 *.local
+
+# .NET build output / IDE
+.vs/
+[Bb]in/
+[Oo]bj/
+*.mdf
+*.ldf
 
 # Editor directories and files
 .vscode/*
@@ -23,10 +29,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-=======
-.vs/  
-[Bb]in/  
-[Oo]bj/  
-*.mdf  
-*.ldf 
->>>>>>> e7cfd84d96258d936e3887a7ee48f41d1913ecce
