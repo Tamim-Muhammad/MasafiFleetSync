@@ -10,6 +10,7 @@ using System.Text;
 using System.Net;
 using System.Net.Mail;
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 
 namespace MasafiFleetSync.API.Controllers
 {
@@ -18,6 +19,24 @@ namespace MasafiFleetSync.API.Controllers
         public int UserId { get; set; }
         public string CurrentPassword { get; set; } = string.Empty;
         public string NewPassword { get; set; } = string.Empty;
+    }
+
+    public class ForgotPasswordRequest
+    {
+        public string Email { get; set; } = string.Empty;
+    }
+
+    public class ResetPasswordRequest
+    {
+        public string Email { get; set; } = string.Empty;
+        public string Otp { get; set; } = string.Empty;
+        public string NewPassword { get; set; } = string.Empty;
+    }
+
+    public class VerifyOtpRequest
+    {
+        public string Email { get; set; } = string.Empty;
+        public string Otp { get; set; } = string.Empty;
     }
 
     public class SendOtpRequest
@@ -33,7 +52,22 @@ namespace MasafiFleetSync.API.Controllers
         private readonly IConfiguration _configuration;
 
         // In-memory temporary store for active OTP codes made public so DriversController can access it
-        public static readonly ConcurrentDictionary<string, string> OtpStorage = new();
+        public static readonly ConcurrentDictionary<string, (string Code, DateTime ExpiresAt)> OtpStorage = new();
+
+        // Wrong-attempt counters for password-reset codes (keyed like OtpStorage "reset:<email>")
+        private static readonly ConcurrentDictionary<string, int> ResetAttempts = new();
+        private const int MaxResetAttempts = 5;
+        private const int MaxLoginAttempts = 5;
+        private const int LockoutMinutes = 15;
+
+        // Shared by customer and driver registration. Only a real, unexpired emailed code is accepted.
+        internal static bool IsOtpValid(string emailKey, string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code)) return false;
+            return OtpStorage.TryGetValue(emailKey, out var stored)
+                && stored.Code == code.Trim()
+                && stored.ExpiresAt > DateTime.UtcNow;
+        }
 
         public AuthController(AppDbContext context, IConfiguration configuration)
         {
@@ -43,7 +77,7 @@ namespace MasafiFleetSync.API.Controllers
 
         // --- SEND OTP ENDPOINT ---
         [HttpPost("send-otp")]
-        public IActionResult SendOtp([FromBody] SendOtpRequest request)
+        public async Task<IActionResult> SendOtp([FromBody] SendOtpRequest request)
         {
             if (string.IsNullOrEmpty(request.Email) || !request.Email.Contains("@"))
             {
@@ -52,31 +86,68 @@ namespace MasafiFleetSync.API.Controllers
 
             // Generate random 6-digit OTP
             string otpCode = new Random().Next(100000, 999999).ToString();
-            OtpStorage[request.Email.ToLower()] = otpCode;
+            OtpStorage[request.Email.ToLower()] = (otpCode, DateTime.UtcNow.AddMinutes(10));
 
-            // Send email using Gmail SMTP and App Password (Removed try/catch fallback so it fails loudly if credentials or connection are wrong)
-            string senderEmail = "tamimsatti455@gmail.com";
-            string appPassword = "lvxyzaoqrgmkrwsk";
+            // Configured through user-secrets (or environment variables); never commit these values
+            string senderEmail = _configuration["Smtp:Email"] ?? string.Empty;
+            string appPassword = _configuration["Smtp:AppPassword"] ?? string.Empty;
 
-            var smtpClient = new SmtpClient("smtp.gmail.com")
+            try
             {
-                Port = 587,
-                Credentials = new NetworkCredential(senderEmail, appPassword),
-                EnableSsl = true,
-            };
+                // 587 (STARTTLS) is required: SmtpClient does not support implicit TLS on port 465
+                using var smtpClient = new SmtpClient("smtp.gmail.com", 587)
+                {
+                    DeliveryMethod = SmtpDeliveryMethod.Network,
+                    UseDefaultCredentials = false,
+                    Credentials = new NetworkCredential(senderEmail, appPassword),
+                    EnableSsl = true,
+                    Timeout = 10000
+                };
 
-            var mailMessage = new MailMessage
+                using var mailMessage = new MailMessage
+                {
+                    From = new MailAddress(senderEmail, "Masafi Fleet Sync"),
+                    Subject = "Your Registration Verification OTP Code",
+                    Body = $"Hello,\n\nYour verification code for Masafi Fleet Sync is: {otpCode}\n\nIt is valid for 10 minutes.",
+                    IsBodyHtml = false,
+                };
+
+                mailMessage.To.Add(request.Email.ToLower());
+
+                // SmtpClient.Timeout is ignored by async sends, so enforce the same limit with a token
+                using var timeout = new CancellationTokenSource(smtpClient.Timeout);
+                await smtpClient.SendMailAsync(mailMessage, timeout.Token);
+
+                return Ok(new { message = $"Verification code successfully sent to {request.Email}" });
+            }
+            catch (Exception ex)
             {
-                From = new MailAddress(senderEmail, "Masafi Fleet Sync"),
-                Subject = "Your Registration Verification OTP Code",
-                Body = $"Hello,\n\nYour verification code for Masafi Fleet Sync is: {otpCode}\n\nIt is valid for 10 minutes.",
-                IsBodyHtml = false,
-            };
+                OtpStorage.TryRemove(request.Email.ToLower(), out _);
+                Console.WriteLine($"[OTP EMAIL FAILED] Email: {request.Email} | Error: {ex.Message}");
+                return StatusCode(500, new { message = "Could not send the verification email. Please try again shortly." });
+            }
+        }
 
-            mailMessage.To.Add(request.Email.ToLower());
-            smtpClient.Send(mailMessage);
-
-            return Ok(new { message = $"Verification code successfully sent to {request.Email}" });
+        // --- VERIFY OTP (non-consuming check, e.g. confirming a new email on a profile) ---
+        [HttpPost("verify-otp")]
+        public IActionResult VerifyOtp([FromBody] VerifyOtpRequest request)
+        {
+            string email = (request.Email ?? string.Empty).Trim().ToLower();
+            string key = "verify:" + email;
+            int attempts = ResetAttempts.GetValueOrDefault(key);
+            if (attempts >= MaxResetAttempts)
+            {
+                OtpStorage.TryRemove(email, out _);
+                ResetAttempts.TryRemove(key, out _);
+                return BadRequest(new { message = "Invalid or expired verification code." });
+            }
+            if (!IsOtpValid(email, request.Otp))
+            {
+                ResetAttempts[key] = attempts + 1;
+                return BadRequest(new { message = "Invalid or expired verification code." });
+            }
+            ResetAttempts.TryRemove(key, out _);
+            return Ok(new { message = "Verification code confirmed." });
         }
 
         // --- REGISTRATION ---
@@ -85,10 +156,9 @@ namespace MasafiFleetSync.API.Controllers
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
 
-            // Verify OTP from temporary store (or accept universal dev code "123456")
+            // Verify OTP from temporary store (a real emailed code is required)
             string emailKey = request.Email.ToLower();
-            bool isValidOtp = request.VerificationCode == "123456" ||
-                              (OtpStorage.TryGetValue(emailKey, out var storedOtp) && storedOtp == request.VerificationCode);
+            bool isValidOtp = IsOtpValid(emailKey, request.VerificationCode);
 
             if (!isValidOtp)
             {
@@ -128,32 +198,50 @@ namespace MasafiFleetSync.API.Controllers
 
             if (user == null)
             {
-                return Unauthorized(new { message = "Debug: User not found in Users table." });
+                return Unauthorized(new { message = "Invalid credentials." });
             }
 
-            bool isPasswordValid = false;
+            // Brute-force lockout (US#20): refuse while locked, before any password check.
+            if (user.LockoutEnd.HasValue)
+            {
+                if (user.LockoutEnd.Value > DateTime.UtcNow)
+                {
+                    int minutesLeft = (int)Math.Ceiling((user.LockoutEnd.Value - DateTime.UtcNow).TotalMinutes);
+                    return StatusCode(423, new { message = $"Too many failed login attempts. Account locked. Try again in {minutesLeft} minute(s)." });
+                }
+                // Lock has expired: start fresh.
+                user.LockoutEnd = null;
+                user.FailedLoginAttempts = 0;
+            }
+
+            bool isPasswordValid;
             try
             {
-                string storedHash = user.PasswordHash?.Trim() ?? string.Empty;
-                string inputPassword = request.Password ?? string.Empty;
-
-                if (storedHash.StartsWith("$2"))
-                {
-                    isPasswordValid = BCrypt.Net.BCrypt.Verify(inputPassword, storedHash);
-                }
-                else
-                {
-                    isPasswordValid = (storedHash == inputPassword);
-                }
+                isPasswordValid = BCrypt.Net.BCrypt.Verify(request.Password ?? string.Empty, user.PasswordHash ?? string.Empty);
             }
             catch
             {
-                isPasswordValid = (user.PasswordHash?.Trim() == request.Password);
+                // Stored value is not a valid BCrypt hash (e.g. legacy plaintext row): never matches.
+                isPasswordValid = false;
             }
 
             if (!isPasswordValid)
             {
-                return Unauthorized(new { message = "Debug: Password hash verification failed." });
+                user.FailedLoginAttempts++;
+                if (user.FailedLoginAttempts >= MaxLoginAttempts)
+                {
+                    user.LockoutEnd = DateTime.UtcNow.AddMinutes(LockoutMinutes);
+                    user.FailedLoginAttempts = 0;
+                }
+                await _context.SaveChangesAsync();
+                return Unauthorized(new { message = "Invalid credentials." });
+            }
+
+            if (user.FailedLoginAttempts != 0 || user.LockoutEnd != null)
+            {
+                user.FailedLoginAttempts = 0;
+                user.LockoutEnd = null;
+                await _context.SaveChangesAsync();
             }
 
             // 1. Block new registrations waiting for initial approval
@@ -213,32 +301,28 @@ namespace MasafiFleetSync.API.Controllers
 
         // --- PASSWORD CHANGE ENDPOINT ---
         [HttpPost("change-password")]
+        [Microsoft.AspNetCore.Authorization.Authorize]
         public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
         {
+            if (User.FindFirstValue(ClaimTypes.NameIdentifier) != request.UserId.ToString())
+            {
+                return Forbid();
+            }
+
             var user = await _context.Users.FindAsync(request.UserId);
             if (user == null)
             {
                 return NotFound(new { message = "User not found." });
             }
 
-            bool isValid = false;
+            bool isValid;
             try
             {
-                string storedHash = user.PasswordHash?.Trim() ?? string.Empty;
-                string currentPassword = request.CurrentPassword ?? string.Empty;
-
-                if (storedHash.StartsWith("$2"))
-                {
-                    isValid = BCrypt.Net.BCrypt.Verify(currentPassword, storedHash);
-                }
-                else
-                {
-                    isValid = (storedHash == currentPassword);
-                }
+                isValid = BCrypt.Net.BCrypt.Verify(request.CurrentPassword ?? string.Empty, user.PasswordHash ?? string.Empty);
             }
             catch
             {
-                isValid = (user.PasswordHash?.Trim() == request.CurrentPassword);
+                isValid = false; // not a BCrypt hash: no plaintext comparison
             }
 
             if (!isValid)
@@ -252,6 +336,132 @@ namespace MasafiFleetSync.API.Controllers
             await _context.SaveChangesAsync();
 
             return Ok(new { message = "Password updated successfully." });
+        }
+
+        // --- FORGOT PASSWORD: STEP 1 (request reset OTP) ---
+        // Always answers the same way for known/unknown emails so account existence is not revealed.
+        [HttpPost("forgot-password")]
+        public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
+        {
+            string email = (request.Email ?? string.Empty).Trim().ToLower();
+            if (string.IsNullOrEmpty(email) || !email.Contains("@"))
+            {
+                return BadRequest(new { message = "Enter a valid email address." });
+            }
+
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
+            if (user != null)
+            {
+                string otpCode = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+                string key = ResetKey(email);
+                OtpStorage[key] = (otpCode, DateTime.UtcNow.AddMinutes(10));
+                ResetAttempts.TryRemove(key, out _);
+
+                try
+                {
+                    await SendResetEmailAsync(email, otpCode);
+                }
+                catch (Exception ex)
+                {
+                    OtpStorage.TryRemove(key, out _);
+                    Console.WriteLine($"[RESET OTP EMAIL FAILED] Email: {email} | Error: {ex.Message}");
+                    return StatusCode(500, new { message = "Could not send the verification email. Please try again later." });
+                }
+            }
+
+            return Ok(new { message = "If an account exists for that email, a verification code has been sent." });
+        }
+
+        // --- FORGOT PASSWORD: STEP 2 (verify OTP and set new password) ---
+        // Never accepts the "123456" dev bypass; max 5 wrong attempts per issued code.
+        [HttpPost("reset-password")]
+        public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+        {
+            string email = (request.Email ?? string.Empty).Trim().ToLower();
+            string otp = (request.Otp ?? string.Empty).Trim();
+
+            if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(otp))
+            {
+                return BadRequest(new { message = "Email and verification code are required." });
+            }
+            if (string.IsNullOrEmpty(request.NewPassword) || request.NewPassword.Length < 8)
+            {
+                return BadRequest(new { message = "Password must be at least 8 characters." });
+            }
+
+            const string invalid = "Invalid or expired verification code.";
+            string key = ResetKey(email);
+
+            if (!OtpStorage.TryGetValue(key, out var stored) || stored.ExpiresAt <= DateTime.UtcNow)
+            {
+                OtpStorage.TryRemove(key, out _);
+                ResetAttempts.TryRemove(key, out _);
+                return BadRequest(new { message = invalid });
+            }
+
+            int attempts = ResetAttempts.GetValueOrDefault(key);
+            if (attempts >= MaxResetAttempts)
+            {
+                OtpStorage.TryRemove(key, out _);
+                ResetAttempts.TryRemove(key, out _);
+                return BadRequest(new { message = invalid });
+            }
+
+            bool match = CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(stored.Code),
+                Encoding.UTF8.GetBytes(otp));
+            if (!match)
+            {
+                ResetAttempts[key] = attempts + 1;
+                return BadRequest(new { message = invalid });
+            }
+
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
+            if (user == null)
+            {
+                return BadRequest(new { message = invalid });
+            }
+
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+            user.FailedLoginAttempts = 0;
+            user.LockoutEnd = null;
+            await _context.SaveChangesAsync();
+
+            OtpStorage.TryRemove(key, out _);
+            ResetAttempts.TryRemove(key, out _);
+
+            return Ok(new { message = "Password reset successful. You can now log in." });
+        }
+
+        // Reset codes live in OtpStorage under a separate key so they never mix with registration codes.
+        private static string ResetKey(string email) => "reset:" + email;
+
+        // Same Gmail SMTP settings as send-otp (Smtp:Email / Smtp:AppPassword from configuration).
+        private async Task SendResetEmailAsync(string toEmail, string otpCode)
+        {
+            string senderEmail = _configuration["Smtp:Email"] ?? string.Empty;
+            string appPassword = _configuration["Smtp:AppPassword"] ?? string.Empty;
+
+            using var smtpClient = new SmtpClient("smtp.gmail.com", 587)
+            {
+                DeliveryMethod = SmtpDeliveryMethod.Network,
+                UseDefaultCredentials = false,
+                Credentials = new NetworkCredential(senderEmail, appPassword),
+                EnableSsl = true,
+                Timeout = 10000
+            };
+
+            using var mailMessage = new MailMessage
+            {
+                From = new MailAddress(senderEmail, "Masafi Fleet Sync"),
+                Subject = "Your Password Reset Code",
+                Body = $"Hello,\n\nYour password reset code for Masafi Fleet Sync is: {otpCode}\n\nIt is valid for 10 minutes. If you did not request this, you can ignore this email.",
+                IsBodyHtml = false,
+            };
+            mailMessage.To.Add(toEmail);
+
+            using var timeout = new CancellationTokenSource(smtpClient.Timeout);
+            await smtpClient.SendMailAsync(mailMessage, timeout.Token);
         }
 
         // --- HELPER: JWT GENERATION ---

@@ -37,7 +37,7 @@ namespace MasafiFleetSync.API.Data
                 FullName = "Al-Waqar Dispatch Admin",
                 Email = "admin@alwaqar.ae",
                 PhoneNumber = "+971501234567",
-                PasswordHash = "AdminSecurePass123!",       // Scaffolding raw password string for testing
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("AdminSecurePass123!"),
                 Role = "SuperAdmin",
                 AccountStatus = "Active",
                 FailedLoginAttempts = 0,
@@ -49,7 +49,7 @@ namespace MasafiFleetSync.API.Data
                 FullName = "Masafi Commercial Client",
                 Email = "customer@masafibuyer.com",
                 PhoneNumber = "+971507654321",
-                PasswordHash = "CustomerPass123!",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("CustomerPass123!"),
                 Role = "Customer",
                 AccountStatus = "Active",
                 FailedLoginAttempts = 0,
