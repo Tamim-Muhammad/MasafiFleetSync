@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using MasafiFleetSync.API.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MasafiFleetSync.API.Data;
 using MasafiFleetSync.API.Models;
@@ -13,13 +14,25 @@ namespace MasafiFleetSync.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class WaterOrdersController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly VrpOptimizationService _vrp;
 
-        public WaterOrdersController(AppDbContext context)
+        public WaterOrdersController(AppDbContext context, VrpOptimizationService vrp)
         {
             _context = context;
+            _vrp = vrp;
+        }
+
+        // POST: api/WaterOrders/optimize  (suggest only: never mutates orders, vehicles or notifications)
+        [Authorize(Roles = AppRoles.Admin)]
+        [HttpPost("optimize")]
+        public async Task<IActionResult> Optimize([FromBody] OptimizeRequest? request, CancellationToken ct)
+        {
+            var result = await _vrp.OptimizeAsync(request?.OrderIds, ct);
+            return Ok(result);
         }
 
         // --- BULLETPROOF ID EXTRACTOR ---
@@ -41,6 +54,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/WaterOrders
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpGet]
         public async Task<IActionResult> GetWaterOrders()
         {
@@ -166,20 +180,17 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // GET: api/WaterOrders/driver/{driverId}/active
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpGet("driver/{driverId:int}/active")]
         public async Task<ActionResult<WaterOrder>> GetActiveDriverOrder(int driverId)
         {
-            var possibleDriverIds = new List<int> { driverId, 28 };
+            // WaterOrders.AssignedDriverId always holds a Drivers.Id. The route value is normally a Drivers.Id;
+            // if no driver has that Id, treat it as a Users.Id and resolve the linked driver (email/phone).
+            var possibleDriverIds = new List<int>();
 
-            var driverCheck = await _context.Drivers.FindAsync(driverId);
-            if (driverCheck != null)
+            if (await _context.Drivers.AnyAsync(d => d.Id == driverId))
             {
-                string email = driverCheck.Email?.Trim().ToLower() ?? "";
-                string phone = driverCheck.Phone?.Trim() ?? "";
-                var userMatch = await _context.Users.FirstOrDefaultAsync(u =>
-                    (u.Email != null && u.Email.Trim().ToLower() == email) ||
-                    (u.PhoneNumber != null && u.PhoneNumber.Trim() == phone));
-                if (userMatch != null) possibleDriverIds.Add(userMatch.Id);
+                possibleDriverIds.Add(driverId);
             }
             else
             {
@@ -189,11 +200,15 @@ namespace MasafiFleetSync.API.Controllers
                     string email = userAcc.Email?.Trim().ToLower() ?? "";
                     string phone = userAcc.PhoneNumber?.Trim() ?? "";
                     var matchDrv = await _context.Drivers.FirstOrDefaultAsync(d =>
-                        (d.Id == driverId) ||
                         (d.Email != null && d.Email.Trim().ToLower() == email) ||
                         (d.Phone != null && d.Phone.Trim() == phone));
                     if (matchDrv != null) possibleDriverIds.Add(matchDrv.Id);
                 }
+            }
+
+            if (possibleDriverIds.Count == 0)
+            {
+                return NotFound(new { message = $"No active assignment found for driver ID {driverId}." });
             }
 
             var order = await _context.WaterOrders
@@ -241,6 +256,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // PUT: api/waterorders/config
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("config")]
         public async Task<IActionResult> UpdateSystemConfig([FromBody] SystemConfig updatedConfig)
         {
@@ -307,6 +323,7 @@ namespace MasafiFleetSync.API.Controllers
         }
 
         // PUT: api/WaterOrders/5/dispatch
+        [Authorize(Roles = AppRoles.Admin)]
         [HttpPut("{id:int}/dispatch")]
         public async Task<IActionResult> DispatchOrder(int id, [FromBody] DispatchAssignmentRequest request)
         {
@@ -327,17 +344,18 @@ namespace MasafiFleetSync.API.Controllers
                 return BadRequest(new { message = "Cannot dispatch non-compliant vehicle." });
             }
 
-            int targetAuthUserId = 28;
-            int resolvedDriverId = 28;
-
+            // The order must go to a real, matching driver: by the provided driver ID, else by the vehicle's plate.
             Driver? driverProfile = null;
 
             if (request.AssignedDriverId > 0)
             {
                 driverProfile = await _context.Drivers.FindAsync(request.AssignedDriverId);
+                if (driverProfile == null)
+                {
+                    return NotFound(new { message = $"Driver with ID {request.AssignedDriverId} not found." });
+                }
             }
-
-            if (driverProfile == null && !string.IsNullOrEmpty(vehicle.VehicleNumber))
+            else if (!string.IsNullOrEmpty(vehicle.VehicleNumber))
             {
                 string cleanPlate = vehicle.VehicleNumber.Trim().ToLower();
                 driverProfile = await _context.Drivers.FirstOrDefaultAsync(d =>
@@ -347,42 +365,36 @@ namespace MasafiFleetSync.API.Controllers
 
             if (driverProfile == null)
             {
-                driverProfile = await _context.Drivers.FirstOrDefaultAsync(d => d.Id == 28 || (d.Name != null && d.Name.ToLower().Contains("khalid")))
-                              ?? await _context.Drivers.FirstOrDefaultAsync();
+                return BadRequest(new { message = "No matching driver found. Select a driver, or use a vehicle that is assigned to a driver (matching plate number)." });
             }
 
-            if (driverProfile != null)
-            {
-                resolvedDriverId = driverProfile.Id;
+            int resolvedDriverId = driverProfile.Id;
 
-                string safeEmail = driverProfile.Email?.Trim().ToLower() ?? "";
-                string safePhone = driverProfile.Phone?.Trim() ?? "";
-
-                var matchingUser = await _context.Users.FirstOrDefaultAsync(u =>
-                    (u.Id == 28) ||
-                    (u.Email != null && u.Email.ToLower().Trim() == safeEmail) ||
-                    (u.PhoneNumber != null && u.PhoneNumber.Trim() == safePhone));
-
-                if (matchingUser != null)
-                {
-                    targetAuthUserId = matchingUser.Id;
-                }
-            }
+            // Linked login account (if any) receives the in-app job notification.
+            string safeEmail = driverProfile.Email?.Trim().ToLower() ?? "";
+            string safePhone = driverProfile.Phone?.Trim() ?? "";
+            var matchingUser = await _context.Users.FirstOrDefaultAsync(u =>
+                (!string.IsNullOrEmpty(safeEmail) && u.Email != null && u.Email.ToLower().Trim() == safeEmail) ||
+                (!string.IsNullOrEmpty(safePhone) && u.PhoneNumber != null && u.PhoneNumber.Trim() == safePhone));
+            int? targetAuthUserId = matchingUser?.Id;
 
             order.AssignedVehicleId = request.AssignedVehicleId;
             order.AssignedDriverId = resolvedDriverId;
             order.OrderStatus = "Dispatched";
             vehicle.Status = "Dispatched";
 
-            var driverNotification = new Notification
+            if (targetAuthUserId.HasValue)
             {
-                UserId = targetAuthUserId,
-                Title = "New Job Assigned & Dispatched! 🚚",
-                Message = $"You have been assigned to bulk water order #ORD-{order.Id} using Vehicle #{vehicle.VehicleNumber}. Check your assignment details.",
-                CreatedAt = DateTime.UtcNow,
-                IsRead = false
-            };
-            _context.Notifications.Add(driverNotification);
+                var driverNotification = new Notification
+                {
+                    UserId = targetAuthUserId.Value,
+                    Title = "New Job Assigned & Dispatched! 🚚",
+                    Message = $"You have been assigned to bulk water order #ORD-{order.Id} using Vehicle #{vehicle.VehicleNumber}. Check your assignment details.",
+                    CreatedAt = DateTime.UtcNow,
+                    IsRead = false
+                };
+                _context.Notifications.Add(driverNotification);
+            }
 
             var customerNotification = new Notification
             {
@@ -396,10 +408,11 @@ namespace MasafiFleetSync.API.Controllers
 
             await _context.SaveChangesAsync();
 
-            return Ok(new { message = $"Order {id} successfully dispatched. Notification routed to Auth User ID {targetAuthUserId}." });
+            return Ok(new { message = $"Order {id} successfully dispatched. {(targetAuthUserId.HasValue ? $"Notification routed to Auth User ID {targetAuthUserId}." : "The assigned driver has no linked login account, so no notification was sent.")}" });
         }
 
         // PUT: api/WaterOrders/5/status
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpPut("{id:int}/status")]
         public async Task<IActionResult> UpdateOrderStatus(int id, [FromBody] OrderStatusUpdateDto request)
         {
@@ -407,6 +420,7 @@ namespace MasafiFleetSync.API.Controllers
             if (order == null) return NotFound(new { message = $"Order {id} not found." });
 
             order.OrderStatus = request.Status;
+            bool noDriverCredited = false;
 
             if (request.Status == "Completed")
             {
@@ -421,21 +435,22 @@ namespace MasafiFleetSync.API.Controllers
                     }
                 }
 
-                int targetDriverId = order.AssignedDriverId ?? 28;
+                // Credit only a real, verified driver: the assigned one, else the driver matched by the vehicle's plate.
+                Driver? verifiedDriver = null;
 
-                var verifiedDriver = await _context.Drivers.FindAsync(targetDriverId);
-
-                if (verifiedDriver == null)
+                if (order.AssignedDriverId.HasValue)
                 {
-                    var userAcc = await _context.Users.FindAsync(targetDriverId);
-                    if (userAcc != null && !string.IsNullOrEmpty(userAcc.Email))
+                    int assignedId = order.AssignedDriverId.Value;
+                    verifiedDriver = await _context.Drivers.FindAsync(assignedId);
+
+                    if (verifiedDriver == null)
                     {
-                        string email = userAcc.Email.Trim().ToLower();
-                        var matchDrv = await _context.Drivers.FirstOrDefaultAsync(d => d.Email != null && d.Email.Trim().ToLower() == email);
-                        if (matchDrv != null)
+                        // Legacy rows may hold a Users.Id: resolve the linked driver by email.
+                        var userAcc = await _context.Users.FindAsync(assignedId);
+                        if (userAcc != null && !string.IsNullOrEmpty(userAcc.Email))
                         {
-                            targetDriverId = matchDrv.Id;
-                            verifiedDriver = matchDrv;
+                            string email = userAcc.Email.Trim().ToLower();
+                            verifiedDriver = await _context.Drivers.FirstOrDefaultAsync(d => d.Email != null && d.Email.Trim().ToLower() == email);
                         }
                     }
                 }
@@ -451,22 +466,22 @@ namespace MasafiFleetSync.API.Controllers
 
                         if (matchingDriver != null)
                         {
-                            targetDriverId = matchingDriver.Id;
                             verifiedDriver = matchingDriver;
                         }
                     }
                 }
 
+                // No verified driver: complete the order but do not credit anyone (no fallback driver).
+                var existingRecord = verifiedDriver == null
+                    ? null
+                    : await _context.DeliveryRecords
+                        .FirstOrDefaultAsync(d => d.JobReference == $"J-{order.Id}" || d.JobReference.EndsWith($"-{order.Id:D2}"));
+
                 if (verifiedDriver == null)
                 {
-                    var fallbackDriver = await _context.Drivers.FirstOrDefaultAsync(d => d.Id == 28) ?? await _context.Drivers.FirstOrDefaultAsync();
-                    if (fallbackDriver != null) targetDriverId = fallbackDriver.Id;
+                    noDriverCredited = true;
                 }
-
-                var existingRecord = await _context.DeliveryRecords
-                    .FirstOrDefaultAsync(d => d.JobReference == $"J-{order.Id}" || d.JobReference.EndsWith($"-{order.Id:D2}"));
-
-                if (existingRecord == null)
+                else if (existingRecord == null)
                 {
                     string clientName = $"Client #{order.CustomerId}";
                     var customer = await _context.Users.FindAsync(order.CustomerId);
@@ -478,7 +493,7 @@ namespace MasafiFleetSync.API.Controllers
 
                     var deliveryRecord = new DeliveryRecord
                     {
-                        DriverId = targetDriverId,
+                        DriverId = verifiedDriver.Id,
                         JobReference = $"J-{DateTime.UtcNow:yyMMdd}-{order.Id:D2}",
                         ClientName = clientName,
                         ServiceDescription = $"Water Tanker Delivery ({order.VolumeGallons} Gallons)",
@@ -494,10 +509,16 @@ namespace MasafiFleetSync.API.Controllers
 
             await _context.SaveChangesAsync();
 
-            return Ok(new { message = $"Order status successfully updated to {request.Status}." });
+            return Ok(new
+            {
+                message = noDriverCredited
+                    ? $"Order status successfully updated to {request.Status}. No driver is linked to this order, so no delivery record was credited."
+                    : $"Order status successfully updated to {request.Status}."
+            });
         }
 
         // PUT: api/WaterOrders/5/telemetry
+        [Authorize(Roles = AppRoles.AdminOrDriver)]
         [HttpPut("{id:int}/telemetry")]
         public async Task<IActionResult> UpdateOrderTelemetry(int id, [FromBody] DriverTelemetryUpdateDto request)
         {
